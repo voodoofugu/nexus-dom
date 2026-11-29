@@ -3,6 +3,7 @@ import { bind } from "../src/live.js";
 import { hydrate, render } from "../src/render.js";
 import { createNexus } from "nexus-state";
 import { expect, it, vi } from "vitest";
+import type { LiveValue } from "nexus-dom";
 import { jsx } from "nexus-dom/jsx-runtime";
 import { renderToString } from "nexus-dom/server";
 
@@ -31,6 +32,45 @@ it("preserves explicit ARIA boolean values during rendering and hydration", () =
   root.flush();
   expect(button.hasAttribute("aria-pressed")).toBe(false);
   root.dispose();
+});
+
+it("hydrates keyed attributes and cancels a pending write on disposal", () => {
+  const state = createNexus({
+    state: { items: [{ id: 1, status: "open" as string | null, pressed: false }] },
+  });
+  const $ = bind(state);
+  let status!: LiveValue<string | null, unknown>;
+  const view = $.items.each((item) => {
+    status = item.status;
+    return <button data-status={status} aria-pressed={item.pressed}>Select</button>;
+  });
+  const host = document.createElement("main");
+  host.innerHTML = renderToString(view, { hydration: true });
+  const button = host.querySelector("button")!;
+  const root = hydrate(view, host, { schedule: "manual" });
+  try {
+    expect(host.querySelector("button")).toBe(button);
+    expect(button.getAttribute("data-status")).toBe("open");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+
+    state.set({ items: [{ id: 1, status: null, pressed: true }] });
+    root.flush();
+    expect(button.hasAttribute("data-status")).toBe(false);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+
+    const stop = status.subscribe(() => root.dispose());
+    try {
+      state.set({ items: [{ id: 1, status: "queued", pressed: false }] });
+      root.flush();
+      expect(host.childNodes).toHaveLength(0);
+      expect(button.hasAttribute("data-status")).toBe(false);
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      stop();
+    }
+  } finally {
+    root.dispose();
+  }
 });
 
 it.each(["innerHTML", "outerHTML", "srcDoc", "dangerouslySetInnerHTML", "onclick"])(

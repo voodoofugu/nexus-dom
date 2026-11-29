@@ -15,7 +15,7 @@ import {
   writeProperty,
 } from "./dom.js";
 import { Owner, withOwner } from "./owner.js";
-import { createScheduler } from "./scheduler.js";
+import { createScheduler, type Scheduler } from "./scheduler.js";
 import { mountTrackedView } from "./view.js";
 import { NexusDOMError, nexusDOMError } from "./errors.js";
 import {
@@ -58,6 +58,72 @@ type PatchValue = string | number | bigint | ElementVNode | KeyedVNode | LiveVal
 const selectValueProps = ["defaultValue", "value"] as const;
 const isSelectValue = (type: string, property: string) =>
   type === "select" && (property === "value" || property === "defaultValue");
+
+type RowField = NonNullable<ReturnType<typeof getRowField>>;
+
+// The field subscription, scheduler token and owner cleanup share one binding.
+abstract class RowBinding<C> {
+  private active = true;
+
+  constructor(
+    private readonly field: RowField,
+    private readonly owner: Owner,
+    private readonly scheduler: Scheduler<C>,
+  ) {}
+
+  protected connect() {
+    this.write(this.field.get());
+    this.field.addListener(this);
+    this.owner.addCleanup(this);
+  }
+
+  protected abstract write(value: unknown): void;
+
+  notify(value: unknown, context?: unknown) {
+    this.scheduler.enqueue(
+      this,
+      () => {
+        if (this.active) this.write(value);
+      },
+      context as C | undefined,
+      (error) => this.owner.handleError(error)
+    );
+  }
+
+  dispose() {
+    this.active = false;
+    this.scheduler.cancel(this);
+    this.field.removeListener(this);
+  }
+}
+
+class RowTextBinding<C> extends RowBinding<C> {
+  constructor(field: RowField, private readonly node: Text, owner: Owner, scheduler: Scheduler<C>) {
+    super(field, owner, scheduler);
+    this.connect();
+  }
+
+  protected write(value: unknown) {
+    this.node.data = formatText(value);
+  }
+}
+
+class RowAttributeBinding<C> extends RowBinding<C> {
+  constructor(
+    field: RowField,
+    private readonly element: Element,
+    private readonly property: string,
+    owner: Owner,
+    scheduler: Scheduler<C>,
+  ) {
+    super(field, owner, scheduler);
+    this.connect();
+  }
+
+  protected write(value: unknown) {
+    writeProperty(this.element, this.property, value, undefined);
+  }
+}
 
 function createElement(document: Document, target: Node, type: string) {
   const parent = target instanceof Element ? target : undefined;
@@ -141,6 +207,12 @@ export function createDOMRenderer<C = unknown>(
       if (field) field.removeListener(listener);
       else unsubscribe!();
     });
+  };
+
+  const attachText = (live: LiveValue<unknown, unknown>, text: Text, owner: Owner) => {
+    const field = getRowField(live);
+    if (field) new RowTextBinding(field, text, owner, scheduler);
+    else attachLive(live, owner, (value) => { text.data = formatText(value); });
   };
 
   const renderBoundary = (
@@ -664,8 +736,15 @@ export function createDOMRenderer<C = unknown>(
     if (property === "ref") attachRef(element, value, owner);
     else if (isEventProperty(property)) attachEvent(element, property, value, owner);
     else if (isLiveValue(value)) {
-      attachLive(value, owner, (next, previous) => writeProperty(element, property, next, previous),
-        hydrating && hasEditedValue(element, property));
+      const field = property.startsWith("data-") || property.startsWith("aria-")
+        ? getRowField(value) : undefined;
+      if (field) new RowAttributeBinding(field, element, property, owner, scheduler);
+      else attachLive(
+        value,
+        owner,
+        (next, previous) => writeProperty(element, property, next, previous),
+        hydrating && hasEditedValue(element, property)
+      );
     } else if (!hydrating ||
         (property === "value" && element.localName === "select" && !hasEditedValue(element, property))) {
       writeProperty(element, property, value, undefined);
@@ -767,9 +846,7 @@ export function createDOMRenderer<C = unknown>(
 
     if (isLiveValue(view)) {
       const text = document.createTextNode("");
-      attachLive(view, owner, (value) => {
-        text.data = formatText(value);
-      });
+      attachText(view, text, owner);
       target.appendChild(text);
       return;
     }
@@ -861,9 +938,7 @@ export function createDOMRenderer<C = unknown>(
       const next = end.nextSibling;
       start.parentNode?.removeChild(start);
       end.parentNode?.removeChild(end);
-      attachLive(view, owner, (value) => {
-        (text as Text).data = formatText(value);
-      });
+      attachText(view, text as Text, owner);
       return next;
     }
 

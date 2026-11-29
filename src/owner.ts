@@ -3,8 +3,14 @@ import { nexusDOMError } from "./errors.js";
 import { runDisposal } from "./disposal.js";
 
 type Cleanup = () => void;
+type OwnedCleanup = Cleanup | { dispose(): void };
 type ErrorHandler = (error: unknown) => void;
 const MOUNTED = Symbol("nexus-dom.owner-mounted");
+
+const disposeCleanup = (cleanup: OwnedCleanup) => {
+  if (typeof cleanup === "function") cleanup();
+  else cleanup.dispose();
+};
 
 interface OwnerIds {
   prefix: string;
@@ -63,7 +69,7 @@ const encodeKey = (key: PropertyKey, ids: OwnerIds) => {
 
 export class Owner {
   private children: Set<Owner> | undefined;
-  private cleanups: Cleanup | Cleanup[] | undefined;
+  private cleanups: OwnedCleanup | OwnedCleanup[] | undefined;
   private disposed = false;
   private errorHandler: ErrorHandler | undefined;
   private mounts: Cleanup | Cleanup[] | typeof MOUNTED | undefined;
@@ -128,9 +134,9 @@ export class Owner {
     return `nxs-${token}`;
   }
 
-  addCleanup(cleanup: Cleanup) {
+  addCleanup(cleanup: OwnedCleanup) {
     if (this.disposed) {
-      cleanup();
+      disposeCleanup(cleanup);
       return;
     }
     const cleanups = this.cleanups;
@@ -194,7 +200,7 @@ export class Owner {
       this.children = undefined;
       this.cleanups = undefined;
       this.parent?.children?.delete(this);
-      cleanups?.();
+      if (cleanups) disposeCleanup(cleanups);
       return;
     }
 
@@ -208,10 +214,12 @@ export class Owner {
       if (Array.isArray(cleanups)) {
         for (let index = cleanups.length - 1; index >= 0; index--) {
           const cleanup = cleanups[index];
-          if (cleanup) attempt(cleanup);
+          if (typeof cleanup === "function") attempt(cleanup);
+          else if (cleanup) attempt(() => cleanup.dispose());
         }
         cleanups.length = 0;
-      } else if (cleanups) attempt(cleanups);
+      } else if (typeof cleanups === "function") attempt(cleanups);
+      else if (cleanups) attempt(() => cleanups.dispose());
       this.cleanups = undefined;
       this.parent?.children?.delete(this);
     });

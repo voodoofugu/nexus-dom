@@ -1229,6 +1229,43 @@ describe("nexus-dom rendering model", () => {
     expect(host.textContent).toBe("Updated");
   });
 
+  it("reports direct row text errors and cancels both writes on reentrant disposal", () => {
+    const { live, controller } = createMutableLiveItem<{ label: unknown }, unknown>(
+      { label: "initial" },
+      new Owner()
+    );
+    const host = document.createElement("div");
+    const onError = vi.fn();
+    const root = render(<p>{live.label}<em>{live.label}</em></p>, host, {
+      schedule: "manual",
+      onError,
+    });
+    const paragraph = host.firstElementChild!;
+    try {
+      const failure = new Error("Text conversion failed");
+      controller.set({ label: { toString() { throw failure; } } });
+      root.flush();
+      expect(onError.mock.calls).toEqual([[failure], [failure]]);
+      expect(paragraph.textContent).toBe("initialinitial");
+
+      controller.set({ label: "recovered" });
+      root.flush();
+      expect(paragraph.textContent).toBe("recoveredrecovered");
+
+      const stop = live.label.subscribe(() => root.dispose());
+      try {
+        controller.set({ label: "queued" });
+        root.flush();
+        expect(paragraph.textContent).toBe("recoveredrecovered");
+        expect(host.childNodes).toHaveLength(0);
+      } finally {
+        stop();
+      }
+    } finally {
+      root.dispose();
+    }
+  });
+
   it("uses a longest increasing subsequence to minimize keyed moves", () => {
     const store = createNexus({
       state: {

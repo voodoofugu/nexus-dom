@@ -142,9 +142,13 @@ const readField = (value: unknown, property: PropertyKey) =>
     ? undefined
     : (value as Record<PropertyKey, unknown>)[property];
 
+type FieldListener<C> =
+  | LiveListener<unknown, C>
+  | { notify(value: unknown, context?: C): void };
+
 class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
   declare next: FieldLiveValue<unknown, C> | undefined;
-  private listeners: MutableListeners<unknown, C>;
+  private listeners: FieldListener<C> | Set<FieldListener<C>> | undefined;
 
   constructor(
     private readonly source: LiveValue<T, C>,
@@ -169,14 +173,14 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
     };
   }
 
-  addListener(listener: LiveListener<unknown, C>) {
+  addListener(listener: FieldListener<C>) {
     const current = this.listeners;
     if (!current) this.listeners = listener;
     else if (current instanceof Set) current.add(listener);
     else this.listeners = new Set([current, listener]);
   }
 
-  removeListener(listener: LiveListener<unknown, C>) {
+  removeListener(listener: FieldListener<C>) {
     const listeners = this.listeners;
     if (listeners === listener) {
       this.listeners = undefined;
@@ -194,11 +198,11 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
     if (!listeners) return;
     if (listeners instanceof Set) {
       for (const listener of Array.from(listeners)) {
-        listener(nextField, context);
+        if (typeof listener === "function") listener(nextField, context);
+        else listener.notify(nextField, context);
       }
-    } else {
-      listeners(nextField, context);
-    }
+    } else if (typeof listeners === "function") listeners(nextField, context);
+    else listeners.notify(nextField, context);
   }
 
   map<U>(
