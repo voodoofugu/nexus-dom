@@ -35,9 +35,12 @@ export async function smokePackageBrowser(directory) {
       await draft.fill("Uncontrolled draft");
       const original = await draft.elementHandle();
       assert.ok(original);
+      const rowId = await draft.evaluate((node) => node.closest("li").id);
+      assert.match(rowId, /^nxs-[A-Za-z0-9]{7}$/);
       await page.locator("#move").evaluate((button) => button.click());
-      await page.waitForFunction(() => document.querySelector("li")?.dataset.task === "2");
+      await page.waitForFunction(() => document.querySelector("li")?.dataset.task === "Review");
       assert.ok(await draft.evaluate((node, before) => node === before, original));
+      assert.equal(await draft.evaluate((node) => node.closest("li").id), rowId);
       assert.equal(await draft.inputValue(), "Uncontrolled draft");
       assert.ok(await draft.evaluate((node) => node === document.activeElement));
       await original.dispose();
@@ -48,15 +51,15 @@ export async function smokePackageBrowser(directory) {
       assert.equal(await page.locator("li").count(), 0);
       await alert.getByRole("button", { name: "Reset editor" }).click();
       await draft.waitFor();
-      assert.equal(await page.locator("li").first().getAttribute("data-task"), "2");
+      assert.equal(await page.locator("li").first().getAttribute("data-task"), "Review");
 
       await page.getByRole("button", { name: "Summary", exact: true }).click();
-      await page.locator('[data-first="2"]').filter({ hasText: "Tasks: 2" }).waitFor();
+      await page.locator('[data-first="Review"]').filter({ hasText: "Tasks: 2" }).waitFor();
       assert.equal(await page.locator("#cleanups").textContent(), "1");
 
       await page.goBack();
       await page.getByRole("heading", { name: "Task editor" }).waitFor();
-      assert.equal(await page.locator("li").first().getAttribute("data-task"), "2");
+      assert.equal(await page.locator("li").first().getAttribute("data-task"), "Review");
 
       await page.getByRole("button", { name: "Dispose application" }).click();
       assert.equal(await page.locator("#app").textContent(), "");

@@ -358,7 +358,7 @@ readers and live bindings.
 
 **Description:**
 
-Shorthand for choosing between two branches with `.render()`. It keeps the
+Shorthand for choosing between two branches with `.branch()`. It keeps the
 active branch mounted while the binding's truthiness stays the same.
 
 **Parameters:**
@@ -375,13 +375,13 @@ active branch mounted while the binding's truthiness stays the same.
 ```
 
 > **✦ Note:** JSX expressions used as arguments evaluate normally. Component
-> bodies run when their branch mounts. Use `.render()` when the branch needs
+> bodies run when their branch mounts. Use `.branch()` when the branch needs
 > the current value.
 
 </div></ul>
 </details>
 
-<details><summary><b><code>LiveValue.render</code></b></summary>
+<details><summary><b><code>LiveValue.branch</code></b></summary>
 <br>
 <ul><div>
 
@@ -401,7 +401,7 @@ component stays mounted when the branch updates.
 
 ```tsx
 <main>
-  {$.selectedIssueId.render((issueId) =>
+  {$.selectedIssueId.branch((issueId) =>
     issueId === null ? <p>Select an issue</p> : <IssueDetails issueId={issueId} />
   )}
 </main>
@@ -419,15 +419,16 @@ component stays mounted when the branch updates.
 
 **Description:**
 
-A shorthand for rendering a reactive array. With `.render(items => items.map(...))`,
+A shorthand for rendering a reactive array. With `.branch(items => items.map(...))`,
 the array is rendered as one branch. With `.each()`, each row has its own
 key and lifecycle. Moving an item keeps its row, updating an item under the
 same key updates its live fields, and removing a key disposes its row.
 
 **Parameters:**
 
-- `key` returns a unique, stable key for an item.
 - `project` receives the row's live item and returns JSX.
+- `options.key` (optional) returns a unique key when the item's identity is
+  stored somewhere other than `id`.
 
 <br>
 
@@ -438,20 +439,24 @@ and call the store's action through `acts`.
 
 ```tsx
 <ol>
-  {$.tasks.each(
-    (task) => task.id,
-    ($task) => (
-      <li>
-        {$task.title}
-        <button onClick={() => acts.moveToFront($task.id.get())}>Move to front</button>
-      </li>
-    ),
-  )}
+  {$.tasks.each((task) => (
+    <li>
+      {task.title}
+      <button onClick={() => acts.moveToFront(task.id.get())}>Move to front</button>
+    </li>
+  ))}
 </ol>
 ```
 
-> **✦ Note:** Read `$task.id.get()` when an event needs a plain value.
-> Use `$task.$field("get")` for fields that overlap a live-value method.
+Each row has an internal identity. By default, the renderer uses a unique
+`id` field when available. With no unique `id`, operations such as
+`list(key).move(...)` can preserve the row directly. When the whole array is
+replaced, a row can be reused if its value matches uniquely. Ambiguous or
+new values get new rows.
+
+> **✦ Note:** Read `task.$id` to use the generated row ID in markup or tooling.
+> Read `task.id.get()` for the current ID from your data. Use
+> `task.$field("get")` for fields that overlap a live-value method.
 
 </div></ul>
 </details>

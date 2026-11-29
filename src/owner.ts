@@ -1,3 +1,4 @@
+import type { RowKey } from "./row-identity.js";
 import { nexusDOMError } from "./errors.js";
 
 type Cleanup = () => void;
@@ -90,7 +91,8 @@ export class Owner {
     return `${kind}${(this.nextIdChild++).toString(36)}`;
   }
 
-  keyedIdSegment(region: string, key: PropertyKey) {
+  keyedIdSegment(region: string, key: RowKey) {
+    if (typeof key === "object") return `${region}/a${key.slot.toString(36)}`;
     return `${region}/k${encodeKey(key, this.ids)}`;
   }
 

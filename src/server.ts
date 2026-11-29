@@ -1,4 +1,5 @@
 import { isLiveValue, createMutableLiveItem } from "./live.js";
+import { resolveRowKeys } from "./row-identity.js";
 import { Owner, withOwner } from "./owner.js";
 import { createStoreViewRegistry } from "./store-view.js";
 import { nexusDOMError } from "./errors.js";
@@ -113,16 +114,17 @@ export function renderToString(
     }
     if (vnode.kind === "keyed") {
       const regionId = owner.reserveIdSegment("l");
-      return vnode.source
-        .get()
-        .map((item) => {
-          const key = vnode.key(item);
+      const items = vnode.source.get();
+      let nextSlot = 0;
+      const keys = resolveRowKeys(items, vnode.key, () => ({ slot: nextSlot++ }));
+      return keys
+        .map((key, index) => {
           const rowOwner = new Owner(
             owner,
             true,
             owner.keyedIdSegment(regionId, key)
           );
-          const { live } = createMutableLiveItem<unknown, unknown>(item);
+          const { live } = createMutableLiveItem<unknown, unknown>(items[index], rowOwner);
           return render(vnode.project(live), rowOwner);
         })
         .join("");

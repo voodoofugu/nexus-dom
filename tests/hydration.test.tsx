@@ -400,8 +400,8 @@ describe("nexus-dom hydration", () => {
     const $ = bind(state);
     const App = () => (
       <main>
-        {$.visible.render((visible) => visible ? <input value="kept" /> : null)}
-        {$.deferred.render((visible) => visible ? <strong>Ready</strong> : null)}
+        {$.visible.branch((visible) => visible ? <input value="kept" /> : null)}
+        {$.deferred.branch((visible) => visible ? <strong>Ready</strong> : null)}
         {$.visible.if(<em>Shown</em>, <b>Hidden</b>)}
         {$.deferred.map(Boolean).if(<i>Deferred</i>)}
         <span>After</span>
@@ -429,6 +429,24 @@ describe("nexus-dom hydration", () => {
     expect(host.querySelector("span")).toBe(after);
   });
 
+  it("hydrates rows with generated IDs without requiring keys in the data", () => {
+    const $ = bind(createNexus({ state: { items: ["same", "same"] } }));
+    const App = () => <ol>{$.items.each((item) => <li id={item.$id}>{item}</li>)}</ol>;
+    const host = document.createElement("div");
+    const idPrefix = "anonymous-rows";
+    host.innerHTML = renderToString(<App />, { hydration: true, idPrefix });
+    const rows = [...host.querySelectorAll("li")];
+    const serverIds = rows.map((row) => row.id);
+    const onError = vi.fn();
+    const root = hydrate(<App />, host, { idPrefix, onError });
+
+    expect(onError).not.toHaveBeenCalled();
+    expect(new Set(serverIds).size).toBe(2);
+    expect([...host.querySelectorAll("li")]).toEqual(rows);
+    expect(rows.map((row) => row.id)).toEqual(serverIds);
+    root.dispose();
+  });
+
   it("hydrates keyed multi-node rows and preserves them through reconciliation", () => {
     const state = createNexus({
       state: {
@@ -443,7 +461,6 @@ describe("nexus-dom hydration", () => {
     const App = () => (
       <ul>
         {$.items.each(
-          (item) => item.id,
           ($item) => (
             <>
               <li data-item={$item.id.get()}>
@@ -500,7 +517,6 @@ describe("nexus-dom hydration", () => {
     const App = () => (
       <ul>
         {$.items.each(
-          (item) => item.id,
           ($item) => $item.visible.get() ? <li>{$item.id}</li> : null
         )}
       </ul>

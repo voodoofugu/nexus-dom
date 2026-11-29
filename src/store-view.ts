@@ -491,7 +491,7 @@ const createWritableBinding = (
         subscribe: (listener) => base.subscribe(listener),
         map: (project, isEqual) => base.map(project, isEqual),
         if: (truthy, fallback) => base.if(truthy, fallback),
-        render: (project, options) => base.render(project, options),
+        branch: (project, options) => base.branch(project, options),
         each: (base.each as any).bind(base),
         set(next, context = "$.set") {
           if (typeof next === "function") {

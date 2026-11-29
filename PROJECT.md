@@ -39,9 +39,11 @@ Fine-grained `$` bindings and keyed `.each(...)` update their own regions.
 - The renderer owns DOM and lifecycle; `nexus-state` owns data and actions.
 - No general Virtual DOM or whole-tree reconciliation; tracked views only have
   a bounded positional fast path for stable plain-DOM shapes.
-- `.if()`, `.render()` and `.each()` use the same ownership and cleanup model.
-- Keyed arrays use `liveArray.each(key, project)`. Unchanged rows preserve DOM
-  identity and ownership. Changed values update `$item` bindings in place.
+- `.if()`, `.branch()` and `.each()` use the same ownership and cleanup model.
+- Keyed arrays use `liveArray.each(project, options?)`. Unchanged rows preserve DOM
+  identity and ownership. Changed values update live item bindings in place.
+  Row IDs are lazy. A consumer can read `item.$id` without adding an ID
+  attribute to every row.
 - General reorders use LIS to minimize physical moves. A store action's
   `list(key)` attaches operation metadata to the Nexus `UpdateContext`, so
   direct array bindings can skip the O(n) key scan for known operations.
@@ -128,7 +130,7 @@ drilling or a provider hierarchy.
 ### Limitations
 
 - Boolean conditional UI uses `live.if(truthy, fallback)`;
-  value-dependent branches use `.render(...)`. Bare reactive JSX
+  value-dependent branches use `.branch(...)`. Bare reactive JSX
   expressions cannot work with one-shot components without a compiler or
   component reruns.
 - Tracked views preserve identity for stable plain-DOM shapes, but structural
@@ -159,7 +161,7 @@ drilling or a provider hierarchy.
   general and exact moves, preserving focus in the tested cases, but cannot
   promise every other stateful-move behavior of the native primitive.
 - The complete tree-shaken renderer and `nexus-state` runtime currently measure
-  about `13.86 KB gzip`; actual application cost still depends on imported APIs
+  about `14.24 KB gzip`; actual application cost still depends on imported APIs
   and bundler behavior.
 - Writable `$field.set(value | project)` covers small local
   changes without forcing one-off actions; actions remain the domain-command
@@ -374,12 +376,12 @@ median versus `1.4 ms` for rebuilding 1,000 rows; full reverse remains roughly
 equal. Keep the jsdom discrepancy as evidence that browser measurements,
 identity semantics and multiple reorder shapes all matter.
 
-The isolated Rollup/Terser ESM benchmark currently measures roughly `8.78 KB
-gzip` for `bind`, `render` and `createDOMRenderer`, `11.95 KB` for `createApp`,
-and `12.35 KB` for the full main entry with `nexus-state` externalized.
-The same full entry is `13.86 KB gzip` with the tree-shaken dependency bundled.
-The server entry is `7.10 KB` externalized
-or `8.18 KB` with `nexus-state`. Track these separately from the playground
+The isolated Rollup/Terser ESM benchmark currently measures roughly `9.14 KB
+gzip` for `bind`, `render` and `createDOMRenderer`, `12.31 KB` for `createApp`,
+and `12.72 KB` for the full main entry with `nexus-state` externalized.
+The same full entry is `14.24 KB gzip` with the tree-shaken dependency bundled.
+The server entry is `7.30 KB` externalized
+or `8.38 KB` with `nexus-state`. Track these separately from the playground
 bundle.
 
 The browser runner includes a forced-GC retention probe. The first warm 20-cycle

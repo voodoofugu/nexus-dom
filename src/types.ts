@@ -22,7 +22,7 @@ export type LiveListener<T, C = unknown> = (value: T, context?: C) => void;
  * exposes a reactive value for JSX text, properties and structural regions.
  * @description
  * Use `get()` for the current value and `map()` for a derived binding.
- * Use `if()` for a condition, `render()` for a value-dependent branch
+ * Use `if()` for a condition, `branch()` for a value-dependent branch
  * and `each()` for a keyed array region.
  * @example
  * ```tsx
@@ -47,14 +47,14 @@ export interface LiveValue<T, C = unknown> {
    * ```
    */
   if(truthy: Renderable, fallback?: Renderable): DynamicVNode;
-  render(
+  branch(
     project: (value: T) => Renderable,
     options?: { key?: (value: T) => unknown }
   ): DynamicVNode;
-  each<Item, Key extends PropertyKey>(
+  each<Item>(
     this: LiveValue<readonly Item[], C>,
-    key: (item: Item) => Key,
-    project: (item: LiveItem<Item, C>) => Renderable
+    project: (item: LiveItem<Item, C>) => Renderable,
+    options?: { key: (item: Item) => PropertyKey }
   ): KeyedVNode;
 }
 
@@ -66,16 +66,18 @@ export interface LiveValue<T, C = unknown> {
  * Use `$field(key)` when a field name overlaps a live-value method.
  * @example
  * ```tsx
- * {$.tasks.each((task) => task.id, ($task) => <li>{$task.title}</li>)}
+ * {$.tasks.each((task) => <li>{task.title}</li>)}
  * ```
  */
 export type LiveItem<T, C = unknown> = LiveValue<T, C> & {
+  /** Stable ID of this rendered row, generated on first access. */
+  readonly $id: string;
   $field<K extends keyof T>(key: K): LiveValue<T[K], C>;
 } & (T extends object
     ? {
         readonly [K in Exclude<
           keyof T,
-          keyof LiveValue<T, C> | "$field"
+          keyof LiveValue<T, C> | "$field" | "$id"
         >]: LiveValue<T[K], C>;
       }
     : Record<never, never>);
@@ -130,7 +132,7 @@ export interface FragmentVNode {
 /**---
  * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
  * ### ***DynamicVNode***:
- * describes a live branch returned by `LiveValue.if` or `LiveValue.render`.
+ * describes a live branch returned by `LiveValue.if` or `LiveValue.branch`.
  */
 export interface DynamicVNode {
   readonly kind: "dynamic";
@@ -187,7 +189,7 @@ export interface KeyedVNode {
   readonly kind: "keyed";
   readonly source: LiveValue<readonly unknown[], unknown>;
   readonly stateKey?: PropertyKey;
-  readonly key: (item: unknown) => PropertyKey;
+  readonly key?: (item: unknown) => PropertyKey;
   readonly project: (item: LiveItem<unknown, unknown>) => Renderable;
 }
 

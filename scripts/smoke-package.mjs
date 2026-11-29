@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const directory = await mkdtemp(join(tmpdir(), "nexus-dom-package-"));
 const tsc = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
-const source = `
+const source = String.raw`
 import { component, componentScope, createApp, store } from "nexus-dom";
 import { jsx } from "nexus-dom/jsx-runtime";
 import { jsxDEV } from "nexus-dom/jsx-dev-runtime";
@@ -40,6 +40,16 @@ const Field = component(({ id }) => {
 const field = renderToString(jsx(Field, {}), { idPrefix: "form" });
 if (!/^<input id="nxs-[A-Za-z0-9]{7}">$/.test(field)) {
   throw new Error("Expected a component ID string: " + field);
+}
+const tasks = store({ state: { items: ["Draft"] } });
+const Tasks = component(({ $ }) =>
+  jsx("ul", { children: $.items.each((task) => (
+    jsx("li", { id: task.$id, children: task.branch((title) => title) })
+  )) }), [tasks]
+);
+const list = renderToString(jsx(Tasks, {}));
+if (!/^<ul><li id="nxs-[A-Za-z0-9]{7}">Draft<\/li><\/ul>$/.test(list)) {
+  throw new Error("Expected a row ID and local branch: " + list);
 }
 `;
 

@@ -23,7 +23,7 @@ const navigation = store({
 
 const tasks = store({
   state: {
-    items: [{ id: 1, title: "Draft" }, { id: 2, title: "Review" }],
+    items: [{ title: "Draft" }, { title: "Review" }],
   },
   acts: ({ get, list }) => ({
     moveLastToFront() {
@@ -38,9 +38,9 @@ const TaskRows = component(({ $, acts }) => (
       Move last task to front
     </button>
     <ol>
-      {$.items.each((item) => item.id, ($item) => (
-        <li data-task={$item.id}>
-          <label>{$item.title} <input /></label>
+      {$.items.each((task) => (
+        <li id={task.$id} data-task={task.title}>
+          <label>{task.title} <input /></label>
         </li>
       ))}
     </ol>
@@ -48,7 +48,7 @@ const TaskRows = component(({ $, acts }) => (
 ), [tasks]);
 
 const Total = component(({ $, state }) => (
-  <p data-first={state.items[0]?.id}>Tasks: {$.items.map((items) => items.length)}</p>
+  <p data-first={state.items[0]?.title}>Tasks: {$.items.map((items) => items.length)}</p>
 ), [tasks]);
 
 const failure = store({ state: { active: false } });
@@ -90,7 +90,7 @@ const App = scoped(({ $, acts }) => (
       <button type="button" onClick={() => acts.navigation.navigate("tasks")}>Tasks</button>
       <button type="button" onClick={() => acts.navigation.navigate("summary")}>Summary</button>
     </nav>
-    {$.navigation.screen.render((screen) => screen === "tasks"
+    {$.navigation.screen.branch((screen) => screen === "tasks"
       ? <TaskScreen />
       : <section><h1>Task summary</h1><Total /></section>
     )}

@@ -112,7 +112,6 @@ function createKeyedFixture() {
   fixtures.appendChild(host);
   const root = render(
     $.items.each(
-      (item) => item.id,
       ($item) =>
         jsx("span", { "data-id": $item.id, children: $item.label })
     ),
@@ -251,7 +250,7 @@ function benchmarkDynamicBranch() {
         ? jsx("strong", { children: "Positive" })
         : jsx("em", { children: "Negative" });
     const root = render(
-      $.value.render(branch, keyed ? { key: (value) => value >= 0 } : {}),
+      $.value.branch(branch, keyed ? { key: (value) => value >= 0 } : {}),
       host,
       { schedule: "manual" }
     );

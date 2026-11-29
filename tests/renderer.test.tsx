@@ -392,7 +392,7 @@ describe("nexus-dom rendering model", () => {
       ({ $, acts }) => (
         <section>
           <button onClick={acts.reverse}>Reverse</button>
-          <ul>{$.items.each((item) => item.id, ($item) => <Row itemId={$item.id.get()} />)}</ul>
+          <ul>{$.items.each(($item) => <Row itemId={$item.id.get()} />)}</ul>
         </section>
       ),
       [items]
@@ -687,11 +687,10 @@ describe("nexus-dom rendering model", () => {
     const List = component(({ $ }) => (
       <ul>
         {$.items.each(
-          (item) => {
+          ($item) => <li data-id={$item.id}>{$item.label}</li>, { key: (item) => {
             keyCalls++;
             return item.id;
-          },
-          ($item) => <li data-id={$item.id}>{$item.label}</li>
+          } }
         )}
       </ul>
     ), [model]);
@@ -763,7 +762,6 @@ describe("nexus-dom rendering model", () => {
 
     const root = app.render(
       $.items.each(
-        (item) => item.id,
         ($item) => <Subscribed item={$item} />
       ),
       host,
@@ -796,7 +794,6 @@ describe("nexus-dom rendering model", () => {
     renderer.mount(
       <ul>
         {$.items.each(
-          (item) => item.id,
           ($item) => <li data-id={$item.id}>{$item.id}</li>
         )}
       </ul>,
@@ -1102,7 +1099,6 @@ describe("nexus-dom rendering model", () => {
     expect(() =>
       app.render(
         $.items.each(
-          (item) => item.id,
           ($item) => (
             <Row id={$item.id.get()} broken={$item.broken.get()} />
           )
@@ -1155,7 +1151,7 @@ describe("nexus-dom rendering model", () => {
             <button onClick={reset}>{(error as Error).message}</button>
           )}
         >
-          {$.value.render((value) => {
+          {$.value.branch((value) => {
             if (value < 0) throw new Error("reactive boundary failure");
             return <strong>{value}</strong>;
           })}
@@ -1220,9 +1216,8 @@ describe("nexus-dom rendering model", () => {
     const root = app.render(
       <ErrorBoundary fallback={<p>List failed</p>}>
         {$.items.each(
-          (item) => item.id,
           (item) =>
-            item.render((value) => {
+            item.branch((value) => {
               if (value.value < 0) throw new Error("row failed");
               return <strong>{value.value}</strong>;
             })
@@ -1247,7 +1242,7 @@ describe("nexus-dom rendering model", () => {
 
     renderer.mount(
       [
-        $.branch.render((value) => {
+        $.branch.branch((value) => {
           if (value < 0) throw new Error("branch failed");
           return <strong>{value}</strong>;
         }),
@@ -1317,7 +1312,7 @@ describe("nexus-dom rendering model", () => {
     }
 
     renderer.mount(
-      $.authorized.render((authorized) =>
+      $.authorized.branch((authorized) =>
         authorized ? <Profile /> : <Login />
       ),
       host
@@ -1352,7 +1347,7 @@ describe("nexus-dom rendering model", () => {
     const host = document.createElement("div");
 
     renderer.mount(
-      positive.render((isPositive) =>
+      positive.branch((isPositive) =>
         isPositive ? <strong>Positive</strong> : <em>Negative</em>
       ),
       host
@@ -1386,7 +1381,7 @@ describe("nexus-dom rendering model", () => {
     }
 
     renderer.mount(
-      $.count.render(
+      $.count.branch(
         (count) => (count >= 0 ? <Positive /> : <em>Negative</em>),
         { key: (count) => count >= 0 }
       ),
@@ -1440,7 +1435,7 @@ describe("nexus-dom rendering model", () => {
     const data = createNexus({ state: { rows: [{ id: 1, if: false }] } });
     const $ = bind(data);
     const host = document.createElement("div");
-    const root = render($.rows.each((row) => row.id, ($row) => (
+    const root = render($.rows.each(($row) => (
       <p>{$row.$field("if").if("Ready", "Waiting")}</p>
     )), host, { schedule: "manual" });
     const row = host.querySelector("p");
@@ -1450,6 +1445,29 @@ describe("nexus-dom rendering model", () => {
     root.flush();
     expect(host.querySelector("p")).toBe(row);
     expect(row?.textContent).toBe("Ready");
+    root.dispose();
+  });
+
+  it("keeps generated row IDs through known moves of equal values", () => {
+    const data = createNexus({ state: { items: ["same", "same", "other"] } });
+    const $ = bind(data);
+    const items = createListHelpers(data.get, data.set).list("items");
+    const host = document.createElement("div");
+    const root = render($.items.each((item) => <p id={item.$id}>{item}</p>),
+      host, { schedule: "manual" });
+    const before = [...host.children];
+    expect(new Set(before.map((row) => row.id)).size).toBe(3);
+
+    items.move(0, 2);
+    items.reverse();
+    root.flush();
+    expect([...host.children]).toEqual([before[0], before[2], before[1]]);
+
+    items.set(["different", "same", "other"]);
+    root.flush();
+    expect([...host.children].map((row) => row.textContent)).toEqual(["different", "same", "other"]);
+    expect(host.children[2]).toBe(before[2]);
+    expect(before).not.toContain(host.children[1]);
     root.dispose();
   });
 
@@ -1472,7 +1490,6 @@ describe("nexus-dom rendering model", () => {
     renderer.mount(
       <ul>
         {$.items.each(
-          (item) => item.id,
           (item) => <Row item={item} />
         )}
       </ul>,
@@ -1514,7 +1531,6 @@ describe("nexus-dom rendering model", () => {
 
     renderer.mount(
       $.items.each(
-        (item) => item.id,
         (item) => (
           <label data-id={item.id}>
             <input value={item.label} />
@@ -1558,7 +1574,6 @@ describe("nexus-dom rendering model", () => {
     const host = document.createElement("div");
     const root = app.render(
       $.items.each(
-        (item) => item.id,
         ($item) => (
           <>
             <span data-id={$item.id}>{$item.label}</span>
@@ -1600,7 +1615,6 @@ describe("nexus-dom rendering model", () => {
     const host = document.createElement("div");
     const root = app.render(
       $.items.each(
-        (item) => item.id,
         ($item) => <span>{$item.$field("get")}</span>
       ),
       host,

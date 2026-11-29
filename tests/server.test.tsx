@@ -31,7 +31,7 @@ describe("nexus-dom server rendering", () => {
       ({ state, $ }) => (
         <main aria-label={state.title}>
           <h1>{$.title}</h1>
-          <ul>{$.items.each((item) => item.id, ($item) => <Row label={$item.label.get()} />)}</ul>
+          <ul>{$.items.each(($item) => <Row label={$item.label.get()} />)}</ul>
         </main>
       ),
       [model]
@@ -81,11 +81,10 @@ describe("nexus-dom server rendering", () => {
           <Field name="plain" />
           <ul>
             {$.items.each(
-              (item) => item.id,
               ($item) => <li><Field name={`row-${$item.id.get()}`} /></li>
             )}
           </ul>
-          {$.visible.render(() => <Field name="dynamic" />)}
+          {$.visible.branch(() => <Field name="dynamic" />)}
         </main>
       ),
       [model]
@@ -109,7 +108,7 @@ describe("nexus-dom server rendering", () => {
     const renderItems = (items: readonly { id: number }[]) => {
       const $ = bind(createNexus({ state: { items } }));
       const html = renderToString(
-        <ul>{$.items.each((item) => item.id, ($item) => <Row itemId={$item.id.get()} />)}</ul>,
+        <ul>{$.items.each(($item) => <Row itemId={$item.id.get()} />)}</ul>,
         { idPrefix: "keyed" }
       );
       const host = document.createElement("div");
@@ -133,7 +132,7 @@ describe("nexus-dom server rendering", () => {
     };
     const model = store({ state: { items: [{ id: 1 }, { id: 2 }] } });
     const List = component(
-      ({ $ }) => <ul>{$.items.each((item) => item.id, () => <Row />)}</ul>,
+      ({ $ }) => <ul>{$.items.each(() => <Row />)}</ul>,
       [model]
     );
 

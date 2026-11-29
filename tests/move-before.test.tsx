@@ -28,7 +28,6 @@ describe("state-preserving keyed moves", () => {
     host.moveBefore = moveBefore;
     const root = app.render(
       $.items.each(
-        (item) => item.id,
         ($item) => <span data-id={$item.id}>{$item.label}</span>
       ),
       host,
@@ -61,7 +60,6 @@ describe("state-preserving keyed moves", () => {
     document.body.appendChild(host);
     const root = app.render(
       $.items.each(
-        (item) => item.id,
         ($item) => (
           <span data-id={$item.id} tabIndex={$item.id.get() === 2 ? 0 : -1}>
             {$item.label}

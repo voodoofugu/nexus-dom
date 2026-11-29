@@ -238,23 +238,22 @@ export function createWorkspace() {
 
           <ul class="issue-list">
             {visibleIssues.each(
-              (issue) => issue.id,
-              ($issue) => {
-                const id = $issue.id.get();
+              (issue) => {
+                const id = issue.id.get();
                 return (
-                  <li data-status={$issue.status} data-priority={$issue.priority}>
+                  <li data-status={issue.status} data-priority={issue.priority}>
                     <button
                       class="issue-main"
                       aria-current={$.issues.selectedIssueId.map((selected) => selected === id ? "true" : undefined)}
                       onClick={() => acts.issues.selectIssue(id)}
                     >
-                      <span class="issue-code">{$issue.code}</span>
-                      <strong>{$issue.title}</strong>
-                      <span class="issue-summary">{$issue.summary}</span>
-                      <span class="issue-owner">{$issue.owner}</span>
+                      <span class="issue-code">{issue.code}</span>
+                      <strong>{issue.title}</strong>
+                      <span class="issue-summary">{issue.summary}</span>
+                      <span class="issue-owner">{issue.owner}</span>
                     </button>
                     <button class="status-button" onClick={() => acts.issues.cycleStatus(id)}>
-                      {$issue.status.map(statusLabel)}
+                      {issue.status.map(statusLabel)}
                     </button>
                   </li>
                 );

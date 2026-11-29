@@ -102,14 +102,14 @@ function runSelectorSelectionCase(strategy: "namespace" | "scope-field" | "field
         if (strategy === "namespace") Reflect.ownKeys(issues);
         return filter(issues.items, filters.query);
       })
-        .each((item) => item.id, ($item) => <li>{$item.title}</li>)}</ul>
+        .each(($item) => <li>{$item.title}</li>)}</ul>
     </>
   ));
   const Flat = component(({ $ }) => (
     <>
       <output>{$.selectedIssueId}</output>
       <ul>{$.$select(({ items, query }) => filter(items, query))
-        .each((item) => item.id, ($item) => <li>{$item.title}</li>)}</ul>
+        .each(($item) => <li>{$item.title}</li>)}</ul>
     </>
   ), [issues, filters]);
   const app = createApp();

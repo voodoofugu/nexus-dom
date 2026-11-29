@@ -1,3 +1,4 @@
+import type { Owner } from "./owner.js";
 import type { Nexus, UpdateContext } from "nexus-state";
 import {
   LIVE_VALUE,
@@ -22,7 +23,7 @@ function conditionalLive<T, C>(
   truthy: Renderable,
   fallback?: Renderable
 ): DynamicVNode {
-  return mapLive(source, Boolean).render((visible) => visible ? truthy : fallback);
+  return mapLive(source, Boolean).branch((visible) => visible ? truthy : fallback);
 }
 
 class MappedLiveValue<T, U, C> implements LiveValue<U, C> {
@@ -59,19 +60,19 @@ class MappedLiveValue<T, U, C> implements LiveValue<U, C> {
     return conditionalLive(this, truthy, fallback);
   }
 
-  render(
+  branch(
     project: (value: U) => Renderable,
     options?: { key?: (value: U) => unknown }
   ): DynamicVNode {
-    return renderLive(this, project, options);
+    return branchLive(this, project, options);
   }
 
-  each<Item, Key extends PropertyKey>(
+  each<Item>(
     this: LiveValue<readonly Item[], C>,
-    key: (item: Item) => Key,
-    project: (item: LiveItem<Item, C>) => Renderable
+    project: (item: LiveItem<Item, C>) => Renderable,
+    options?: { key: (item: Item) => PropertyKey }
   ): KeyedVNode {
-    return eachLive(this, key, project);
+    return eachLive(this, project, options);
   }
 }
 
@@ -141,19 +142,19 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
     return conditionalLive(this, truthy, fallback);
   }
 
-  render(
+  branch(
     project: (value: unknown) => Renderable,
     options?: { key?: (value: unknown) => unknown }
   ): DynamicVNode {
-    return renderLive(this, project, options);
+    return branchLive(this, project, options);
   }
 
-  each<Item, Key extends PropertyKey>(
+  each<Item>(
     this: LiveValue<readonly Item[], C>,
-    key: (item: Item) => Key,
-    project: (item: LiveItem<Item, C>) => Renderable
+    project: (item: LiveItem<Item, C>) => Renderable,
+    options?: { key: (item: Item) => PropertyKey }
   ): KeyedVNode {
-    return eachLive(this, key, project);
+    return eachLive(this, project, options);
   }
 }
 
@@ -165,6 +166,7 @@ function mapLive<T, U, C>(
   return new MappedLiveValue(source, project, isEqual);
 }
 
+const MUTABLE_OWNER = Symbol("nexus-dom.mutable-owner");
 const MUTABLE_CURRENT = Symbol("nexus-dom.mutable-current");
 const MUTABLE_LISTENERS = Symbol("nexus-dom.mutable-listeners");
 const MUTABLE_FIELDS = Symbol("nexus-dom.mutable-fields");
@@ -185,8 +187,18 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
   private [MUTABLE_LISTENERS]: MutableListeners<T, C>;
   private [MUTABLE_FIELDS]: MutableFields<C>;
 
-  constructor(initial: T) {
+  private [MUTABLE_OWNER]: Owner | string;
+
+  constructor(initial: T, owner: Owner) {
     this[MUTABLE_CURRENT] = initial;
+    this[MUTABLE_OWNER] = owner;
+  }
+
+  get $id() {
+    const owner = this[MUTABLE_OWNER];
+    return typeof owner === "string"
+      ? owner
+      : (this[MUTABLE_OWNER] = owner.id());
   }
 
   get() {
@@ -226,19 +238,19 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
     return conditionalLive(this, truthy, fallback);
   }
 
-  render(
+  branch(
     project: (value: T) => Renderable,
     options?: { key?: (value: T) => unknown }
   ): DynamicVNode {
-    return renderLive(this, project, options);
+    return branchLive(this, project, options);
   }
 
-  each<Item, Key extends PropertyKey>(
+  each<Item>(
     this: LiveValue<readonly Item[], C>,
-    key: (item: Item) => Key,
-    project: (item: LiveItem<Item, C>) => Renderable
+    project: (item: LiveItem<Item, C>) => Renderable,
+    options?: { key: (item: Item) => PropertyKey }
   ): KeyedVNode {
-    return eachLive(this, key, project);
+    return eachLive(this, project, options);
   }
 
   $field(property: PropertyKey): LiveValue<unknown, C> {
@@ -298,8 +310,8 @@ const mutableItemProxyHandler: ProxyHandler<
   },
 };
 
-export function createMutableLiveItem<T, C>(initial: T) {
-  const mutable = new MutableLiveValue<T, C>(initial);
+export function createMutableLiveItem<T, C>(initial: T, owner: Owner) {
+  const mutable = new MutableLiveValue<T, C>(initial, owner);
 
   const item = new Proxy(
     mutable,
@@ -312,7 +324,7 @@ export function createMutableLiveItem<T, C>(initial: T) {
   };
 }
 
-function renderLive<T, C>(
+function branchLive<T, C>(
   source: LiveValue<T, C>,
   project: (value: T) => Renderable,
   options?: { key?: (value: T) => unknown }
@@ -327,17 +339,17 @@ function renderLive<T, C>(
   };
 }
 
-function eachLive<Item, Key extends PropertyKey, C>(
+function eachLive<Item, C>(
   source: LiveValue<readonly Item[], C>,
-  key: (item: Item) => Key,
-  project: (item: LiveItem<Item, C>) => Renderable
+  project: (item: LiveItem<Item, C>) => Renderable,
+  options?: { key: (item: Item) => PropertyKey }
 ): KeyedVNode {
   const stateKey = sourceKeys.get(source);
   return {
     kind: "keyed",
     source: source as LiveValue<readonly unknown[], unknown>,
     ...(stateKey === undefined ? {} : { stateKey }),
-    key: key as (item: unknown) => PropertyKey,
+    ...(options ? { key: options.key as (item: unknown) => PropertyKey } : {}),
     project: project as (item: LiveItem<unknown, unknown>) => Renderable,
   };
 }
@@ -389,18 +401,18 @@ function selectorLive<S extends object, R, C>(
     if(truthy, fallback) {
       return conditionalLive(this, truthy, fallback);
     },
-    render(
+    branch(
       project: (value: R) => Renderable,
       options?: { key?: (value: R) => unknown }
     ) {
-      return renderLive(this, project, options);
+      return branchLive(this, project, options);
     },
-    each<Item, Key extends PropertyKey>(
+    each<Item>(
       this: LiveValue<readonly Item[], C>,
-      key: (item: Item) => Key,
-      project: (item: LiveItem<Item, C>) => Renderable
+      project: (item: LiveItem<Item, C>) => Renderable,
+      options?: { key: (item: Item) => PropertyKey }
     ) {
-      return eachLive(this, key, project);
+      return eachLive(this, project, options);
     },
   };
   if (sourceKey !== undefined) sourceKeys.set(live, sourceKey);

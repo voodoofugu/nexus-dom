@@ -109,7 +109,6 @@ const createNexusFixture = (): Fixture => {
   const host = createHost();
   const root = renderNexus(
     $.items.each(
-      (item) => item.id,
       ($item) =>
         jsx("span", {
           "data-id": $item.id.get(),
@@ -204,7 +203,6 @@ const mountVariants: MountVariant[] = [
       const host = createHost();
       const root = renderNexus(
         $.items.each(
-          (item) => item.id,
           ($item) => {
             const item = $item.get();
             return jsx("span", {
@@ -466,7 +464,6 @@ window.mountMemoryFixture = (variant, count) => {
     const $ = bind(createNexus({ state: { items } }));
     const root = renderNexus(
       $.items.each(
-        (item) => item.id,
         ($item) => {
           const item = $item.get();
           return jsx("span", {
@@ -489,7 +486,6 @@ window.mountMemoryFixture = (variant, count) => {
     const $ = bind(createNexus({ state: { items } }));
     const root = renderNexus(
       $.items.each(
-        (item) => item.id,
         ($item) =>
           jsx("span", {
             "data-id":
