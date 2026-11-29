@@ -308,10 +308,11 @@ To try the same page manually, open `/crash.html` in the dev server.
 | `npm run benchmark:selector-selection` | Field-level selector tracking in namespaced stores |
 | `npm run benchmark:bundle` | Tree-shaken ESM entry sizes before and after gzip |
 
-The browser comparison checks keyed order, DOM identity and focus before
-timing. Heap runs measure retained JavaScript objects. CPU throttling covers
-a slower CPU workload on the host machine. See [Benchmark policy](#benchmark-policy)
-for sample counts, hardware-specific results and caveats.
+The browser comparison checks row order, text, row identity and text node
+identity before timing, and reports focus retention for each reorder.
+All timed mounts and updates include a synchronous layout read. The heap
+comparison reports the median of three passes with a rotated variant order.
+See [Benchmark policy](#benchmark-policy) for measurement limits.
 
 </details>
 
@@ -603,6 +604,234 @@ on a local desktop. This fixture does not measure time to paint or a full
 virtual list. With all 10,000 rows mounted, filtering took 1.4 ms at p95.
 Keeping fewer rows mounted is the useful application-level lever in this
 case.
+
+### Browser comparison for 1.0.0
+
+The run after integrating compact row text used React 19.3.1, Solid 2.0.4,
+and Preact 11.2.0 with Signals 2.11.4. The Nexus fixture mounts through
+`createApp`, `component` and `store`. Preact passes signals directly to text
+and flushes its DOM writes before reading layout. Every fixture includes that layout read
+when mounting. Fresh-page measurements start after the comparison page has
+loaded. These changes make the older tables below historical baselines.
+
+The same-order refresh uses identical prepared arrays of 1,000 replacement
+labels. Nexus and React replace the stored array. Solid and Preact write the
+labels to existing keyed signals before flushing. The correctness pass checks
+every row's text, position, element and text node identity after each
+operation, plus empty hosts after disposal. It checks focus for each reorder
+independently.
+
+Chromium 158, 1× CPU, medians in milliseconds:
+
+| Renderer | Warm mount | Replace one row | Refresh all labels | Full reverse |
+| --- | ---: | ---: | ---: | ---: |
+| nexus-dom | 2.5 | 0.5 | 1.3 | 1.4 |
+| React | 1.5 | 0.6 | 1.3 | 2.2 |
+| Solid | 1.6 | 0.5 | 1.4 | 1.4 |
+| Preact Signals | 2.4 | 0.5 | 1.5 | 2.8 |
+
+Firefox and WebKit also passed the row and cleanup checks. In Firefox, all
+four renderers kept focus through all three reorders. In the tested WebKit
+build without `moveBefore()`, Nexus and React kept focus through all three.
+Solid and Preact kept it for last-to-first and lost it for the adjacent
+move and full reverse. Nexus's full reverse median was 2 ms in Firefox
+and 3 ms in WebKit.
+
+At 4× Chromium CPU throttling, the Nexus warm mount was 10.7 ms, versus
+6.3 ms for React, 6.5 ms for Solid and 9.9 ms for Preact Signals. Refreshing
+all labels was 5.3 ms, versus 5.6, 5.5 and 6.1 ms, respectively. This is a
+CPU-throttled desktop run.
+
+An isolated mount experiment skipped the reconciliation maps and sets that
+only matter once a keyed list already has rows. Across 144 interleaved samples
+per build and CPU rate, the warm median stayed at 2.30 ms at 1× and moved
+from 9.90 to 9.70 ms at 4×. The Chromium correctness gates passed in both
+builds. The experiment stayed outside the runtime. The mount diagnostics show
+a larger gap between static JSX and keyed rows with static fields, so further
+profiling should measure row allocation before splitting the reconciliation
+path.
+
+The Chromium forced-GC probe at 10,000 rows measured about 446 B/row for
+the Nexus one-field case, 652 B/row for two fields, 232 for React, 563 for
+Solid and 1,812 for the Preact direct-text fixture. These are retained JS
+heap deltas. The earlier Preact row-component measurements used a different
+binding path, and native DOM memory is outside this probe.
+
+### Cost of creating a keyed row
+
+A controlled Chromium 158 production fixture mounted the same `span` tags
+with an ID and one text node. Its four variants used native DOM, a static
+JSX array, public `.each()` reading plain row values, and public `.each()`
+with one live text binding. Layout was timed separately. Each row count
+and variant had 48 measured mounts after 12 warmups. Variant order was
+interleaved. Retained heap deltas are the median of five forced-GC probes
+and exclude native DOM memory.
+
+| Variant | Create 1,000 rows, ms | Create 10,000 rows, ms | JS heap at 10,000, B/row |
+| --- | ---: | ---: | ---: |
+| Native DOM | 0.50 | 4.40 | 32 |
+| Static JSX | 0.50 | 5.50 | 82 |
+| `.each()`, static text | 1.10 | 12.60 | 330 |
+| `.each()`, one live text binding | 1.20 | 13.00 | 539 |
+
+At 10,000 rows, the forced layout median was 9.7–9.9 ms across variants.
+The keyed variants in the table initialize the store inside the mount.
+At 10,000 rows, the Nexus variants returned within 1 KiB of baseline after
+disposal in this probe.
+
+In a second interleaved run, the static JSX median was 5.6 ms before
+layout. Opening the store before the timer moved the static keyed case
+from 11.9 to 8.7 ms and the live keyed case from 12.8 to 9.4 ms. Once the
+store is open, the differences against static JSX amount to about
+0.31 μs per row for keyed work and another 0.07 μs per row for the live
+text path. These are differences of medians, and the live-binding delta
+is small relative to the spread of mount samples.
+
+The CPU profile pointed to store resolution before `.each()` mounts.
+Two instrumented `structuredClone` calls took 3.0 ms median at 10,000 rows
+and 0.3 ms at 1,000 rows. Nexus State clones the declared data for the
+pristine reset snapshot and for the store's live state. That work is
+separate from constructing the keyed rows.
+
+The paired heap probe also opened the store before taking its baseline.
+Ten thousand rows used about 82 B/row for static JSX, 226 B/row for
+static keyed rows, and 434 B/row for keyed rows with live text. This
+isolates an increment of 144 B/row for keyed work and 208 B/row for the
+live text path. After removing the list root, the existing app was
+still open and the residual heap delta was 27–28 KiB.
+
+Separate batches of 100,000 objects isolate the constructors. Building an
+`Owner` with its keyed ID path took 2.5 ms median. `createMutableLiveItem`
+took 1.0 ms median with owners prepared in advance. The array-write control
+took 0.1 ms. After subtracting the retained control array slots, the owner
+cost about 72 B and the live-item factory output about 88 B. The latter
+includes the proxy, controller, row context, and result object. The complete
+keyed row may retain only some of them. The factory timings isolate
+allocation and key encoding from DOM construction and rendering.
+
+### Initial state and direct row text experiments
+
+Two local prototypes were measured independently in Chromium production
+builds. One copied a guarded tree of plain data into the live state and
+reset snapshot in one traversal. The other gave a direct row text binding
+one object to serve as its field listener, scheduler token and owner cleanup.
+Public subscriptions and computed bindings used their usual paths.
+
+| Store-only metric | Current | Paired copy |
+| --- | ---: | ---: |
+| Store creation, 1,000 rows | 0.30 ms | 0.13 ms |
+| Store creation, 10,000 rows | 2.51 ms | 1.30 ms |
+| Public mount before layout, 1,000 rows | 1.20 ms | 1.00 ms |
+| Public mount before layout, 10,000 rows | 12.20 ms | 10.70 ms |
+
+Store-only medians came from 32 interleaved groups of ten creations.
+The public mount medians came from 64 samples per build and row count.
+The paired copy preserved store isolation and partial and repeated reset
+for plain data. Its native fallback passed checks for cycles, shared
+references, built-ins, sparse arrays and getter calls. A nested `Proxy`
+exposed a compatibility difference. The current shallow fallback retains
+the proxy reference when native cloning fails. The prototype could accept
+the proxy and copy it as a plain object. That difference rules out a
+transparent switch for arbitrary store state.
+
+| One live text binding per row | Current | Binding object |
+| --- | ---: | ---: |
+| Retained JS heap, 1,000 rows | 592 B/row | 446 B/row |
+| Retained JS heap, 10,000 rows | 540 B/row | 404 B/row |
+| Mount before layout, 10,000 rows | 12.60 ms | 12.20 ms |
+| Update all text bindings, 10,000 rows | 1.10 ms | 1.00 ms |
+
+Heap values are medians of five forced-GC probes. Mount used 48 samples
+per build and size, and the update cases used 240. Single-row updates
+were near the timer's resolution. A repeat measured 2.50 to 1.27 ms for
+10,000-row store creation and the same 540 to 404 B/row for text. The
+text mount and update p95 varied across runs. The repeat kept the same
+bulk-update median in both builds. The text prototype passed TypeScript,
+128 tests, and client and hydration checks in Chromium, Firefox and
+WebKit. The targeted test covers two bindings to one field, propagation
+of text conversion errors, and cancellation of pending writes when the
+root is disposed from a field subscriber. A separate retention check ran
+24 mount/dispose cycles of 10,000 rows, with two animation frames before
+sampling. Both builds returned to the baseline DOM node count at each
+checkpoint. Final JS heap deltas were about 237 KiB and 49 KiB,
+respectively.
+
+The direct text binding was then integrated in `nexus-dom`. The public
+fixture against the previous runtime repeated the 10,000-row heap result
+(540 to 404 B/row), with a bulk-update median of 1.10 to 1.00 ms.
+The latest mount p95 was 15.30 versus 18.50 ms, and earlier runs moved in
+both directions. The retained-heap reduction is the measured benefit.
+The full gzip bundle including Nexus State grew by 179 bytes.
+The integration passed `npm run check`, packaged browser checks and the
+SSR dogfood in Chromium, Firefox and WebKit.
+
+The paired-copy prototype remains a standalone experiment because of the
+`Proxy` fallback difference. Run
+`node experiments/initial-state-snapshots.mjs` to compare the copy paths
+and reproduce the difference. The command measured 2.47 and 1.36 ms
+per pair at 10,000 rows in its local Chromium run.
+
+### Follow-ups after compact row text
+
+The Chromium public-component probe at 10,000 rows separated a static row,
+live text, a live `data-id` attribute, and both bindings. The medians of
+three forced-GC probes were:
+
+| Binding | Component with no tracked state read, B/row | Component with a tracked state read, B/row |
+| --- | ---: | ---: |
+| None | 367 | 478 |
+| Text | 441 | 549 |
+| Attribute | 568 | 678 |
+| Text and attribute | 689 | 798 |
+
+Two further A/B experiments ran in isolated Chromium builds. The first used
+a shared listener and cleanup object for direct row bindings to `data-*`
+and `aria-*` attributes. The measured case used one live `data-label` per
+row. At 10,000 rows it reduced retained JS heap from 529 to 392 B/row in
+both runs. Mount before layout improved by 0.5–0.9 ms in the two runs,
+whereas bulk-update latency varied. Client and hydration gates checked
+value, element identity, update context and cleanup. This is a candidate
+for applications with heavily bound lists.
+
+The second experiment passed the initial direct binding text into
+`createTextNode()`, removing a separate property write. The 1,000-row
+median stayed at 1.2 ms. At 10,000 rows the first run moved from 12.2 to
+11.7 ms and the repeat from 12.2 to 12.5 ms. The experiment did not
+establish a stable mount gain.
+
+### Interactive attribute workload and lazy ID paths
+
+The comparison runner now validates a 10,000-row public `.each()` fixture
+in every browser after the regular measurements. Each row has a live
+`data-status`, a button with live `aria-pressed`, and an uncontrolled input.
+The gate checks every attribute after a bulk update, preserves a focused
+draft across reordering, and checks removal and update provenance.
+Chromium, Firefox and WebKit passed.
+
+In a separate Chromium production A/B, the compact attribute listener ran
+on the same fixture. Each build contributed 48 mount samples, 120 bulk
+updates and five forced-GC probes per size. The bulk update changes every
+status and moves the pressed state to another row. Mount time below
+excludes the layout read.
+
+| 10,000 rows | Current | Compact attribute listener |
+| --- | ---: | ---: |
+| Mount, median / p95 | 29.5 / 34.7 ms | 28.7 / 32.2 ms |
+| Bulk update, median / p95 | 2.1 / 4.3 ms | 2.0 / 2.8 ms |
+| Retained JS heap | 776 B/row | 508 B/row |
+
+A second A/B deferred construction of the keyed owner ID path until an
+ID or child path needed it. The 1,000-row public text-list mount included
+layout and supplied 144 interleaved samples per build and CPU rate.
+The median stayed at 2.30 ms at 1× and moved from 9.60 to 9.70 ms at 4×.
+Both prototypes passed TypeScript and the unit suite.
+
+The compact attribute binding was integrated. A repeat with the release code
+at 10,000 rows measured 777 to 508 B/row, 29.8 to 28.5 ms for mount before
+layout, and 2.1 to 1.9 ms for the bulk update. The round-trip test hydrates
+`data-status` and `aria-pressed`, checks removal on a null value, and disposes
+the root while an attribute write is pending. The lazy ID path remains an
+isolated experiment.
 
 ### November 24 browser comparison
 
