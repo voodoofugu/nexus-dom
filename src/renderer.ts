@@ -1,5 +1,12 @@
-import { isLiveValue, sameListSource, subscribeForRender, supportsRenderErrors } from "./live.js";
+import {
+  getRowField,
+  isLiveValue,
+  sameListSource,
+  subscribeForRender,
+  supportsRenderErrors,
+} from "./live.js";
 import { checkedDOMValue } from "./dom-prop-policy.js";
+import { hasEditedValue, hasTextareaValue } from "./forms.js";
 import { mountKeyedRegion, type MountedKeyedRegion } from "./keyed.js";
 import {
   eventName,
@@ -48,6 +55,9 @@ interface RefRecord {
 }
 
 type PatchValue = string | number | bigint | ElementVNode | KeyedVNode | LiveValue<unknown, unknown>;
+const selectValueProps = ["defaultValue", "value"] as const;
+const isSelectValue = (type: string, property: string) =>
+  type === "select" && (property === "value" || property === "defaultValue");
 
 function createElement(document: Document, target: Node, type: string) {
   const parent = target instanceof Element ? target : undefined;
@@ -94,12 +104,13 @@ export function createDOMRenderer<C = unknown>(
   const attachLive = (
     live: LiveValue<unknown, unknown>,
     owner: Owner,
-    write: (value: unknown, previous: unknown) => void
+    write: (value: unknown, previous: unknown) => void,
+    preserveInitial = false
   ) => {
     let active = true;
     let current = live.get();
     let next = current;
-    write(current, undefined);
+    if (!preserveInitial) write(current, undefined);
 
     const listener = (value: unknown, context?: unknown) => {
       next = value;
@@ -115,14 +126,20 @@ export function createDOMRenderer<C = unknown>(
         (error) => owner.handleError(error)
       );
     };
-    const unsubscribe = supportsRenderErrors(live)
-      ? subscribeForRender(live, listener, scheduleBindingError(listener, owner))
-      : live.subscribe(listener);
+    const field = getRowField(live);
+    let unsubscribe: (() => void) | undefined;
+    if (field) field.addListener(listener);
+    else if (supportsRenderErrors(live)) {
+      unsubscribe = subscribeForRender(live, listener, scheduleBindingError(listener, owner));
+    } else {
+      unsubscribe = live.subscribe(listener);
+    }
 
     owner.addCleanup(() => {
       active = false;
       scheduler.cancel(listener);
-      unsubscribe();
+      if (field) field.removeListener(listener);
+      else unsubscribe!();
     });
   };
 
@@ -395,6 +412,9 @@ export function createDOMRenderer<C = unknown>(
     ) {
       return false;
     }
+    const previousTextareaValue = hasTextareaValue(previous.type, previous.props);
+    if (previousTextareaValue !== hasTextareaValue(next.type, next.props)) return false;
+    if (previousTextareaValue) return true;
     const previousChildren: PatchValue[] = [];
     const nextChildren: PatchValue[] = [];
     if (!(
@@ -465,7 +485,8 @@ export function createDOMRenderer<C = unknown>(
       ...Object.keys(next.props),
     ]);
     for (const property of properties) {
-      if (property === "children" || property === "key") continue;
+      if (property === "children" || property === "key" ||
+          isSelectValue(next.type, property)) continue;
       const previousValue = previous.props[property];
       const nextValue = next.props[property];
       if (previousValue === nextValue) continue;
@@ -477,6 +498,7 @@ export function createDOMRenderer<C = unknown>(
         writeProperty(node, property, nextValue, previousValue);
       }
     }
+    if (hasTextareaValue(next.type, next.props)) return;
     const previousChildren: PatchValue[] = [];
     const nextChildren: PatchValue[] = [];
     flattenPatchValues(previous.props.children as Renderable, previousChildren);
@@ -485,6 +507,13 @@ export function createDOMRenderer<C = unknown>(
     previousChildren.forEach((child, index) => {
       patchValue(child, nextChildren[index]!, children[index]!, owner);
     });
+    if (next.type === "select") {
+      for (const property of selectValueProps) {
+        if (previous.props[property] !== next.props[property]) {
+          writeProperty(node, property, next.props[property], previous.props[property]);
+        }
+      }
+    }
   };
 
   const reconcileView = (
@@ -625,6 +654,26 @@ export function createDOMRenderer<C = unknown>(
     return hydrationNext;
   };
 
+  const attachProperty = (
+    element: Element,
+    property: string,
+    value: unknown,
+    owner: Owner,
+    hydrating = false
+  ) => {
+    if (property === "ref") attachRef(element, value, owner);
+    else if (isEventProperty(property)) attachEvent(element, property, value, owner);
+    else if (isLiveValue(value)) {
+      attachLive(value, owner, (next, previous) => writeProperty(element, property, next, previous),
+        hydrating && hasEditedValue(element, property));
+    } else if (!hydrating ||
+        (property === "value" && element.localName === "select" && !hasEditedValue(element, property))) {
+      writeProperty(element, property, value, undefined);
+    } else {
+      checkedDOMValue(element.localName, property, value);
+    }
+  };
+
   const renderVNode = (vnode: VNode, target: Node, owner: Owner) => {
     if (vnode.kind === "store-view") {
       if (!storeViews) {
@@ -683,28 +732,19 @@ export function createDOMRenderer<C = unknown>(
     const element = createElement(document, target, vnode.type);
 
     for (const [property, value] of Object.entries(vnode.props)) {
-      if (property === "children" || property === "key") continue;
-
-      if (property === "ref") {
-        attachRef(element, value, owner);
-        continue;
-      }
-
-      if (isEventProperty(property)) {
-        attachEvent(element, property, value, owner);
-        continue;
-      }
-
-      if (isLiveValue(value)) {
-        attachLive(value, owner, (next, previous) =>
-          writeProperty(element, property, next, previous)
-        );
-      } else {
-        writeProperty(element, property, value, undefined);
-      }
+      if (property === "children" || property === "key" ||
+          isSelectValue(vnode.type, property)) continue;
+      attachProperty(element, property, value, owner);
     }
 
-    renderInto(vnode.props.children as Renderable, element, owner);
+    if (!hasTextareaValue(vnode.type, vnode.props)) {
+      renderInto(vnode.props.children as Renderable, element, owner);
+    }
+    if (vnode.type === "select") {
+      for (const property of selectValueProps) {
+        if (property in vnode.props) attachProperty(element, property, vnode.props[property], owner);
+      }
+    }
     target.appendChild(element);
   };
 
@@ -902,25 +942,20 @@ export function createDOMRenderer<C = unknown>(
     }
 
     for (const [property, value] of Object.entries(vnode.props)) {
-      if (property === "children" || property === "key") continue;
-      if (property === "ref") attachRef(node, value, owner);
-      else if (isEventProperty(property)) attachEvent(node, property, value, owner);
-      else if (isLiveValue(value)) {
-        attachLive(value, owner, (next, previous) =>
-          writeProperty(node, property, next, previous)
-        );
-      } else {
-        checkedDOMValue(node.localName, property, value);
-      }
+      if (property === "children" || property === "key" ||
+          isSelectValue(vnode.type, property)) continue;
+      attachProperty(node, property, value, owner, true);
     }
 
-    const remaining = hydrateInto(
-      vnode.props.children as Renderable,
-      node,
-      owner,
-      node.firstChild
-    );
-    if (remaining) mismatch(`the end of <${vnode.type}>`, remaining);
+    if (!hasTextareaValue(vnode.type, vnode.props)) {
+      const remaining = hydrateInto(vnode.props.children as Renderable, node, owner, node.firstChild);
+      if (remaining) mismatch(`the end of <${vnode.type}>`, remaining);
+    }
+    if (vnode.type === "select") {
+      for (const property of selectValueProps) {
+        if (property in vnode.props) attachProperty(node, property, vnode.props[property], owner, true);
+      }
+    }
     return node.nextSibling;
   };
 

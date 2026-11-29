@@ -5,6 +5,7 @@ import { createStoreViewRegistry } from "./store-view.js";
 import { nexusDOMError } from "./errors.js";
 import { runDisposal, throwAfterDisposal } from "./disposal.js";
 import { checkedDOMValue, isEventProperty } from "./dom-prop-policy.js";
+import { hasTextareaValue, selectionValues } from "./forms.js";
 import { hydrationText } from "./hydration-markers.js";
 import { serializeHydrationState } from "./hydration-state.js";
 import type { Renderable, VNode } from "./types.js";
@@ -39,6 +40,13 @@ const escapeAttribute = (value: unknown) =>
 const attributeName = (name: string) =>
   name === "className" ? "class" : name === "htmlFor" ? "for" : name;
 
+const readValue = (value: unknown) => isLiveValue(value) ? value.get() : value;
+
+interface SelectOptions {
+  values: Set<string>;
+  multiple: boolean;
+}
+
 const styleText = (value: Record<string, unknown>) =>
   Object.entries(value)
     .filter(([, item]) => item !== null && item !== undefined && item !== false)
@@ -71,7 +79,7 @@ export function renderToString(
   const idPrefix = options.idPrefix ?? "ssr";
   const root = new Owner(undefined, true, idPrefix);
 
-  const render = (current: Renderable, owner: Owner): string => {
+  const render = (current: Renderable, owner: Owner, selection?: SelectOptions): string => {
     if (
       current === null ||
       current === undefined ||
@@ -79,7 +87,7 @@ export function renderToString(
       current === true
     ) return "";
     if (Array.isArray(current)) {
-      return current.map((child) => render(child, owner)).join("");
+      return current.map((child) => render(child, owner, selection)).join("");
     }
     if (isLiveValue(current)) {
       const value = escapeText(current.get());
@@ -90,10 +98,10 @@ export function renderToString(
     const vnode = current as VNode;
     if (vnode.kind === "component") {
       const componentOwner = new Owner(owner);
-      return render(withOwner(componentOwner, () => vnode.type(vnode.props)), componentOwner);
+      return render(withOwner(componentOwner, () => vnode.type(vnode.props)), componentOwner, selection);
     }
     if (vnode.kind === "store-view") {
-      return render(storeViews.resolve(vnode), owner);
+      return render(storeViews.resolve(vnode), owner, selection);
     }
     if (vnode.kind === "tracked-view") {
       const branchOwner = new Owner(
@@ -102,10 +110,10 @@ export function renderToString(
         owner.reserveIdSegment("t")
       );
       const view = vnode.track ? vnode.track().value : vnode.project(vnode.source.get());
-      return render(view, branchOwner);
+      return render(view, branchOwner, selection);
     }
     if (vnode.kind === "fragment") {
-      return render(vnode.props.children as Renderable, owner);
+      return render(vnode.props.children as Renderable, owner, selection);
     }
     if (vnode.kind === "dynamic") {
       const branchOwner = new Owner(
@@ -113,7 +121,7 @@ export function renderToString(
         true,
         owner.reserveIdSegment("d")
       );
-      return render(vnode.project(vnode.source.get()), branchOwner);
+      return render(vnode.project(vnode.source.get()), branchOwner, selection);
     }
     if (vnode.kind === "keyed") {
       const regionId = owner.reserveIdSegment("l");
@@ -128,7 +136,7 @@ export function renderToString(
             owner.keyedIdSegment(regionId, key)
           );
           const { live, row } = createMutableLiveItem<unknown, unknown>(items[index], rowOwner);
-          return render(vnode.project(live, row), rowOwner);
+          return render(vnode.project(live, row), rowOwner, selection);
         })
         .join("");
     }
@@ -136,15 +144,18 @@ export function renderToString(
       const boundaryOwner = new Owner(owner);
       const branchId = boundaryOwner.reserveIdSegment("b");
       const childOwner = new Owner(boundaryOwner, true, branchId);
+      const branchSelection = selection && { ...selection, values: new Set(selection.values) };
       try {
-        return render(vnode.children, childOwner);
+        const html = render(vnode.children, childOwner, branchSelection);
+        if (branchSelection) selection!.values = branchSelection.values;
+        return html;
       } catch (error) {
         childOwner.dispose();
         const fallback = typeof vnode.fallback === "function"
           ? vnode.fallback(error, () => {})
           : vnode.fallback;
         const fallbackOwner = new Owner(boundaryOwner, true, branchId);
-        return render(fallback, fallbackOwner);
+        return render(fallback, fallbackOwner, selection);
       }
     }
 
@@ -155,24 +166,45 @@ export function renderToString(
       );
     }
 
+    const { type, props } = vnode;
+    const textareaValue = hasTextareaValue(type, props);
+    const valueProperty = "value" in props ? "value" : "defaultValue";
+    const isSelect = type === "select";
+    const isOption = type === "option";
+    let optionValue: unknown;
     let attributes = "";
     for (const [rawName, rawValue] of Object.entries(vnode.props)) {
       if (
         rawName === "children" ||
         rawName === "key" ||
         rawName === "ref" ||
-        isEventProperty(rawName)
+        isEventProperty(rawName) ||
+        ((textareaValue || isSelect) && (rawName === "value" || rawName === "defaultValue")) ||
+        (isOption && selection && rawName === "selected")
       ) continue;
-      const value = checkedDOMValue(
-        vnode.type, rawName, isLiveValue(rawValue) ? rawValue.get() : rawValue
-      );
+      let name = attributeName(rawName);
+      let value = checkedDOMValue(type, rawName, readValue(rawValue));
+      if (type === "input") {
+        if (rawName === "defaultValue") {
+          if ("value" in props) continue;
+          name = "value";
+        }
+        if (rawName === "defaultChecked") {
+          if ("checked" in props) continue;
+          name = "checked";
+        }
+        if (name === "value" && value != null && typeof value !== "function") value = String(value);
+      }
+      if (isOption && name === "value") {
+        optionValue = value;
+        if (value != null && typeof value !== "function") value = String(value);
+      }
       if (
         value === null ||
         value === undefined ||
         value === false ||
         typeof value === "function"
       ) continue;
-      const name = attributeName(rawName);
       if (!attributeNamePattern.test(name)) {
         throw nexusDOMError(
           "INVALID_SERVER_ATTRIBUTE",
@@ -188,8 +220,31 @@ export function renderToString(
         attributes += ` ${name}="${escapeAttribute(value)}"`;
       }
     }
-    if (voidElements.has(vnode.type)) return `<${vnode.type}${attributes}>`;
-    return `<${vnode.type}${attributes}>${render(vnode.props.children as Renderable, owner)}</${vnode.type}>`;
+    if (voidElements.has(type)) return `<${type}${attributes}>`;
+    if (textareaValue) {
+      const text = escapeText(readValue(props[valueProperty]) ?? "");
+      // The HTML parser consumes the first newline in a textarea.
+      return `<textarea${attributes}>${text.startsWith("\n") ? "\n" : ""}${text}</textarea>`;
+    }
+    let childSelection = selection;
+    if (isSelect) {
+      const multiple = Boolean(readValue(props.multiple));
+      childSelection = valueProperty in props
+        ? { multiple, values: new Set([...selectionValues(readValue(props[valueProperty]), multiple)].map(escapeText)) }
+        : undefined;
+    }
+    const children = render(props.children as Renderable, owner, childSelection);
+    if (isOption && selection) {
+      // A valueless option uses its text with ASCII whitespace collapsed.
+      const value = optionValue == null || typeof optionValue === "function"
+        ? children.replace(/<[^>]*>/g, "").replace(/[\t\n\f\r ]+/g, " ").replace(/^ | $/g, "")
+        : escapeText(optionValue);
+      if (selection.values.has(value)) {
+        attributes += " selected";
+        if (!selection.multiple) selection.values.delete(value);
+      }
+    }
+    return `<${type}${attributes}>${children}</${type}>`;
   };
 
   const dispose = () => runDisposal((attempt) => {

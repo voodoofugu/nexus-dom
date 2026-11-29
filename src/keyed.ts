@@ -16,7 +16,9 @@ interface KeyedBlock {
   nodes: BlockNodes;
   owner: Owner;
   controller: RowItem["controller"];
-  projection?: { live: RowItem["live"]; row: RowItem["row"]; view: Renderable };
+  live?: RowItem["live"];
+  row?: RowItem["row"];
+  view?: Renderable;
 }
 
 type RowItem = ReturnType<typeof createMutableLiveItem<unknown, unknown>>;
@@ -235,20 +237,26 @@ export function mountKeyedRegion<C>({
   };
 
   const createBlock = (key: RowKey, item: unknown): KeyedBlock => {
+    // The keyed region disposes each block; the owner still inherits its error scope.
     const blockOwner = new Owner(owner, false, owner.keyedIdSegment(regionId, key));
     const mutable = createMutableLiveItem<unknown, unknown>(item, blockOwner);
-    const block: KeyedBlock = {
-      key,
-      // Blocks are disposed by the keyed region, but retain its error scope.
-      owner: blockOwner,
-      nodes: end,
-      controller: mutable.controller,
-    };
+    // Only retain the previous JSX and its inputs when a parent can patch this list.
+    const block: KeyedBlock = register
+      ? {
+          key,
+          owner: blockOwner,
+          nodes: end,
+          controller: mutable.controller,
+          live: mutable.live,
+          row: mutable.row,
+          view: undefined,
+        }
+      : { key, owner: blockOwner, nodes: end, controller: mutable.controller };
     try {
       const view = project(mutable.live, mutable.row);
       if (register) {
         preparePatch(blockOwner);
-        block.projection = { live: mutable.live, row: mutable.row, view };
+        block.view = view;
       }
       if (initialHydration) {
         const previous = hydrationCursor
@@ -294,6 +302,17 @@ export function mountKeyedRegion<C>({
   });
 
   const reorderBlocks = (nextBlocks: KeyedBlock[], oldPositions: Map<RowKey, number>) => {
+    let last = -1;
+    if (nextBlocks.every((block) => {
+      const position = oldPositions.get(block.key);
+      if (position === undefined || position <= last) return false;
+      last = position;
+      return true;
+    })) {
+      // Filtering can remove rows while leaving all surviving nodes in order.
+      currentBlocks = nextBlocks;
+      return;
+    }
     const positions = nextBlocks.map((block) => oldPositions.get(block.key) ?? -1);
     const parent = end.parentNode as StatefulParentNode | null;
     const activeElement = document.activeElement;
@@ -320,6 +339,19 @@ export function mountKeyedRegion<C>({
     attempt: (cleanup: () => void) => void,
     context?: unknown
   ) => {
+    if (
+      !initialFragment && !initialHydration &&
+      items.length === currentBlocks.length &&
+      currentBlocks.every((block, index) => inferredRowKey(items[index]) === block.key)
+    ) {
+      // Server refreshes often replace row values without changing their order.
+      currentBlocks.forEach((block, index) => {
+        if (!Object.is(block.controller.get(), items[index])) {
+          block.controller.set(items[index], context);
+        }
+      });
+      return;
+    }
     const nextBlocks: KeyedBlock[] = [];
     // Reuse an anonymous row only when the value has a single match on
     // both sides. Equal duplicates have no distinguishable array identity.
@@ -646,11 +678,10 @@ export function mountKeyedRegion<C>({
       for (let index = 0; index < currentBlocks.length; index++) {
         const block = currentBlocks[index]!;
         if (!previousBlocks.has(block)) continue;
-        const projection = block.projection!;
-        const view = project(projection.live, projection.row);
+        const view = project(block.live!, block.row!);
         const nodes = Array.isArray(block.nodes) ? block.nodes : [block.nodes];
-        if (reconcileView(projection.view, view, nodes, block.owner)) {
-          projection.view = view;
+        if (reconcileView(block.view, view, nodes, block.owner)) {
+          block.view = view;
           continue;
         }
         const replacement = createBlock(block.key, block.controller.get());

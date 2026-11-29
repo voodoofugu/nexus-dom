@@ -1,5 +1,5 @@
 /** @jsxImportSource nexus-dom */
-import { bind, createTrackedSelector } from "../src/live.js";
+import { bind, createMutableLiveItem, createTrackedSelector } from "../src/live.js";
 import { createDOMRenderer } from "../src/renderer.js";
 import { render } from "../src/render.js";
 import { createNexus } from "nexus-state";
@@ -832,7 +832,8 @@ describe("nexus-dom rendering model", () => {
       state: { query: "", items: [{ id: 1, label: "Review" }, { id: 2, label: "Publish" }] },
       acts: ({ set }) => ({
         narrow: () => set({ query: "Review" }),
-        update: () => set({ items: [{ id: 1, label: "Review draft" }, { id: 2, label: "Publish" }] }),
+        clear: () => set({ query: "" }),
+        update: (label: string) => set({ items: [{ id: 1, label }, { id: 2, label: "Publish" }] }),
       }),
     });
     const View = component(({ state, select, acts }) => {
@@ -840,7 +841,10 @@ describe("nexus-dom rendering model", () => {
       const filtered = select(({ model }) => model.items.filter((item) => item.label.includes(query)));
       return <>
         <button onClick={acts.model.narrow}>Filter</button>
-        <button onClick={acts.model.update}>Update</button>
+        <button onClick={() => acts.model.update(query ? "Review final draft" : "Review draft")}>
+          Update
+        </button>
+        <button onClick={acts.model.clear}>Clear filter</button>
         <ol>{filtered.each((item) => <li>{item.label}<input /></li>)}</ol>
       </>;
     }, { model });
@@ -852,16 +856,35 @@ describe("nexus-dom rendering model", () => {
       const input = host.querySelector("input")!;
       input.focus();
       input.value = "Draft";
-      const [filter, update] = host.querySelectorAll("button");
+      const [filter, update, clear] = host.querySelectorAll("button");
+      const [review, publish] = host.querySelectorAll("li");
+      update!.click();
+      root.flush();
+      expect(review!.textContent).toBe("Review draft");
+      expect(host.querySelectorAll("li")[0]).toBe(review);
+      expect(host.querySelectorAll("li")[1]).toBe(publish);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("Draft");
+
       filter!.click();
       root.flush();
       expect(host.querySelectorAll("li")).toHaveLength(1);
+      expect(host.querySelector("li")).toBe(review);
       expect(host.querySelector("input")).toBe(input);
       expect(document.activeElement).toBe(input);
       expect(input.value).toBe("Draft");
+
       update!.click();
       root.flush();
-      expect(host.querySelector("li")?.textContent).toBe("Review draft");
+      expect(review!.textContent).toBe("Review final draft");
+
+      clear!.click();
+      root.flush();
+      expect(Array.from(host.querySelectorAll("li"), (row) => row.textContent)).toEqual([
+        "Review final draft", "Publish",
+      ]);
+      expect(host.querySelector("li")).toBe(review);
+      expect(host.querySelector("input")).toBe(input);
       expect(document.activeElement).toBe(input);
       expect(input.value).toBe("Draft");
     } finally {
@@ -1134,6 +1157,40 @@ describe("nexus-dom rendering model", () => {
     expect(otherHost.childNodes).toHaveLength(0);
     expect(() => app.dispose()).not.toThrow();
     expect(cleanup).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps cached fields across wider rows and detaches direct DOM listeners", () => {
+    const initial = {
+      title: "Original", owner: "Ada", status: "Open", priority: "High", note: "None",
+    };
+    const { live, controller } = createMutableLiveItem<typeof initial, unknown>(initial, new Owner());
+    const title = live.title;
+    const fields = [live.owner, live.status, live.priority, live.note, live.title];
+    expect(live.title).toBe(title);
+    expect(live.$field("title")).toBe(title);
+
+    const observe = vi.fn();
+    const stop = title.subscribe(observe);
+    const host = document.createElement("div");
+    const onCommit = vi.fn();
+    const root = render(<p>{fields}</p>, host, { schedule: "manual", onCommit });
+    const paragraph = host.firstElementChild!;
+    controller.set({ ...initial, title: "Rendered", note: "Added" });
+    root.flush();
+    expect(paragraph.textContent).toBe("AdaOpenHighAddedRendered");
+
+    controller.set({ ...initial, title: "Queued" });
+    root.dispose();
+    controller.set({ ...initial, title: "After disposal" });
+    root.flush();
+    expect(paragraph.textContent).toBe("AdaOpenHighAddedRendered");
+    expect(onCommit).toHaveBeenCalledOnce();
+    expect(observe.mock.calls.map(([value]) => value)).toEqual([
+      "Rendered", "Queued", "After disposal",
+    ]);
+    stop();
+    controller.set({ ...initial, title: "After unsubscribe" });
+    expect(observe).toHaveBeenCalledTimes(3);
   });
 
   it("dispatches row and changed-field subscriptions independently", () => {

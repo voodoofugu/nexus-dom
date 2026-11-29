@@ -1,4 +1,5 @@
 import { checkedDOMValue } from "./dom-prop-policy.js";
+import { defaultSelectedOptions, hasEditedValue, selectionValues } from "./forms.js";
 
 export { isEventProperty } from "./dom-prop-policy.js";
 
@@ -49,6 +50,36 @@ export function writeProperty(
   previous: unknown
 ) {
   const value = checkedDOMValue(element.localName, property, input);
+  if (element.localName === "select" && (property === "value" || property === "defaultValue")) {
+    const select = element as HTMLSelectElement;
+    if (property === "value" && !select.multiple) {
+      const next = String(value ?? "");
+      if (select.value !== next) select.value = next;
+      return;
+    }
+    const values = selectionValues(value, select.multiple);
+    const options = Array.from(select.options);
+    if (property === "value") {
+      for (const option of options) option.selected = values.has(option.value);
+      return;
+    }
+    const edited = hasEditedValue(select, "value");
+    const selected = edited ? new Set(select.selectedOptions) : undefined;
+    for (const option of options) {
+      const matches = values.has(option.value);
+      option.defaultSelected = matches;
+      if (matches && !select.multiple) values.delete(option.value);
+    }
+    if (select.multiple) {
+      for (const option of options) {
+        option.selected = selected ? selected.has(option) : option.defaultSelected;
+      }
+    } else {
+      const next = selected ? options.find((option) => selected.has(option)) : defaultSelectedOptions(select)[0];
+      select.selectedIndex = next?.index ?? -1;
+    }
+    return;
+  }
   if (property === "className" || property === "class") {
     if (value === null || value === undefined || value === false) {
       element.removeAttribute("class");

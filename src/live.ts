@@ -143,7 +143,7 @@ const readField = (value: unknown, property: PropertyKey) =>
     : (value as Record<PropertyKey, unknown>)[property];
 
 class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
-  readonly [LIVE_VALUE] = true as const;
+  declare next: FieldLiveValue<unknown, C> | undefined;
   private listeners: MutableListeners<unknown, C>;
 
   constructor(
@@ -151,30 +151,39 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
     readonly property: PropertyKey
   ) {}
 
+  get [LIVE_VALUE]() {
+    return true as const;
+  }
+
   get() {
     return readField(this.source.get(), this.property);
   }
 
   subscribe(listener: LiveListener<unknown, C>) {
-    const current = this.listeners;
-    if (!current) this.listeners = listener;
-    else if (current instanceof Set) current.add(listener);
-    else this.listeners = new Set([current, listener]);
-
+    this.addListener(listener);
     let active = true;
     return () => {
       if (!active) return;
       active = false;
-      const listeners = this.listeners;
-      if (listeners === listener) {
-        this.listeners = undefined;
-      } else if (listeners instanceof Set) {
-        listeners.delete(listener);
-        if (listeners.size === 1) {
-          this.listeners = listeners.values().next().value;
-        }
-      }
+      this.removeListener(listener);
     };
+  }
+
+  addListener(listener: LiveListener<unknown, C>) {
+    const current = this.listeners;
+    if (!current) this.listeners = listener;
+    else if (current instanceof Set) current.add(listener);
+    else this.listeners = new Set([current, listener]);
+  }
+
+  removeListener(listener: LiveListener<unknown, C>) {
+    const listeners = this.listeners;
+    if (listeners === listener) {
+      this.listeners = undefined;
+    } else if (listeners instanceof Set) {
+      listeners.delete(listener);
+      if (listeners.size === 1) this.listeners = listeners.values().next().value;
+    }
   }
 
   update(previous: unknown, next: unknown, context?: C) {
@@ -218,6 +227,10 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
   }
 }
 
+export function getRowField(live: LiveValue<unknown, unknown>) {
+  return live instanceof FieldLiveValue ? live : undefined;
+}
+
 function mapLive<T, U, C>(
   source: LiveValue<T, C>,
   project: (value: T) => U,
@@ -229,6 +242,8 @@ function mapLive<T, U, C>(
 const MUTABLE_CURRENT = Symbol("nexus-dom.mutable-current");
 const MUTABLE_LISTENERS = Symbol("nexus-dom.mutable-listeners");
 const MUTABLE_FIELDS = Symbol("nexus-dom.mutable-fields");
+// Keep narrow rows on the field objects themselves, then use indexed lookup.
+const INLINE_FIELD_LIMIT = 4;
 
 type MutableListeners<T, C> =
   | LiveListener<T, C>
@@ -316,13 +331,22 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
       }
       return field;
     }
-    if (fields.property === property) return fields;
-
+    let last = fields;
+    let count = 1;
+    while (last.property !== property && last.next) {
+      last = last.next;
+      count++;
+    }
+    if (last.property === property) return last;
     const field = new FieldLiveValue(this, property);
-    this[MUTABLE_FIELDS] = new Map([
-      [fields.property, fields],
-      [property, field],
-    ]);
+    last.next = field;
+    if (count === INLINE_FIELD_LIMIT) {
+      const cache = new Map<PropertyKey, FieldLiveValue<unknown, C>>();
+      for (let entry: FieldLiveValue<unknown, C> | undefined = fields; entry; entry = entry.next) {
+        cache.set(entry.property, entry);
+      }
+      this[MUTABLE_FIELDS] = cache;
+    }
     return field;
   }
 
@@ -344,7 +368,9 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
         field.update(previous, value, context);
       }
     } else {
-      fields.update(previous, value, context);
+      for (let field: FieldLiveValue<unknown, C> | undefined = fields; field; field = field.next) {
+        field.update(previous, value, context);
+      }
     }
   }
 }
