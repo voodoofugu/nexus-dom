@@ -40,7 +40,7 @@ type ReadonlyState<T> = T extends (...args: never[]) => unknown
       : { readonly [K in keyof T]: ReadonlyState<T[K]> };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***RefValue***:
  * a mutable `current` cell for a DOM node or another runtime value.
  */
@@ -49,7 +49,7 @@ export interface RefValue<T> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreRefs***:
  * non-reactive runtime cells keyed by the names supplied in `refs`.
  */
@@ -62,7 +62,7 @@ const STORE_OPTIONS = Symbol("nexus-dom.store-options");
 declare const STORE_TYPES: unique symbol;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreActsContext***:
  * provides state operations, refs, list helpers and declared dependencies to a store action factory.
  */
@@ -90,7 +90,7 @@ type StoreActsPart<
 };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***createActs***:
  * defines a typed action slice for a store.
  * @description
@@ -122,7 +122,7 @@ export function createActs<
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreOptions***:
  * defines the initial data, commands, refs and client lifecycle of a lazy store.
  */
@@ -160,7 +160,7 @@ export interface StoreOptions<
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreDefinition***:
  * describes a lazy store that can be shared by components in an app.
  */
@@ -180,7 +180,7 @@ export interface StoreDefinition<
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***store***:
  * declares a lazy store shared by components in one application.
  * @description
@@ -254,7 +254,7 @@ type MergeStores<D extends readonly AnyStore[], Values> = D[number] extends neve
 type EnsureRecord<T> = T extends RecordAny ? T : never;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***DependencyState***:
  * combines the state fields of a flat store dependency list.
  */
@@ -262,7 +262,7 @@ export type DependencyState<D extends readonly AnyStore[]> = EnsureRecord<
   MergeStores<D, StoreState<D[number]>>
 >;
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***DependencyActs***:
  * combines the named actions of a flat store dependency list.
  */
@@ -270,7 +270,7 @@ export type DependencyActs<D extends readonly AnyStore[]> = EnsureRecord<
   MergeStores<D, StoreActs<D[number]>>
 >;
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***DependencyRefs***:
  * combines the ref values of a flat store dependency list.
  */
@@ -279,7 +279,7 @@ export type DependencyRefs<D extends readonly AnyStore[]> = EnsureRecord<
 >;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***WritableLiveValue***:
  * binds a store field and allows writing it through `set`.
  * @example
@@ -296,7 +296,7 @@ export interface WritableLiveValue<T, C = unknown> extends LiveValue<T, C> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***WritableBoundState***:
  * exposes writable bindings for store fields.
  */
@@ -350,7 +350,7 @@ type ValidDependencies<D extends readonly AnyStore[]> =
       };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ViewScope***:
  * passes tracked state, bindings, actions, refs and a stable ID to a component with flat dependencies.
  */
@@ -370,7 +370,7 @@ export interface ViewScope<D extends readonly AnyStore[]> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreDependencyScope***:
  * exposes the stores declared as dependencies of another store.
  */
@@ -383,7 +383,7 @@ export interface StoreDependencyScope<D extends readonly AnyStore[]> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreSetupContext***:
  * provides the resolved store and its resources to `setup` and `mount`.
  */
@@ -407,7 +407,7 @@ type ViewComponent<Input extends object = EmptyRecord> = (
 ) => VNode | null;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***component***:
  * defines a JSX component with named store dependencies.
  * @param render callback that receives the store scope and JSX props.
@@ -430,7 +430,7 @@ export function component<
   dependencies: R & ValidNamespaceNames<R>
 ): ViewComponent<Input>;
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***component***:
  * defines a JSX component with a flat store scope.
  * @param render callback that receives the store scope and JSX props.
@@ -471,7 +471,7 @@ type WorkspaceState<R extends StoreRegistry> = {
 };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***WorkspaceScope***:
  * passes store namespaces and the stable component ID to a scoped component.
  */
@@ -490,7 +490,7 @@ export type WorkspaceScope<R extends StoreRegistry> = {
 };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***WorkspaceViewFactory***:
  * creates components with a shared store map and optional named local stores.
  */
@@ -505,7 +505,7 @@ export interface WorkspaceViewFactory<R extends StoreRegistry> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***componentScope***:
  * creates a component factory with shared lazy store namespaces.
  * @param stores store descriptors keyed by namespace.

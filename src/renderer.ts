@@ -70,7 +70,7 @@ function createElement(document: Document, target: Node, type: string) {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***createDOMRenderer***:
  * creates a DOM renderer with one scheduler for its mounted roots.
  * @param options scheduling, diagnostics and component ID prefix.

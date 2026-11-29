@@ -243,7 +243,7 @@ export function captureOwnerId() {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***onCleanup***:
  * registers cleanup with the component that is currently rendering.
  * @param cleanup callback run when that owner is disposed.

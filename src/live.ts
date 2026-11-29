@@ -511,7 +511,7 @@ function selectorLive<S extends object, R, C>(
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***bind***:
  * creates stable live bindings for the fields of an existing Nexus store.
  * @param nexus store to read and subscribe to.
@@ -529,7 +529,7 @@ export function bind<
   nexus: Nexus<S, A>
 ): BoundState<S, UpdateContext>;
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***bind***:
  * creates stable live bindings from a compatible state source.
  * @param nexus source implementing `get` and `subscribe`.
@@ -567,7 +567,7 @@ export function bind<S extends object, C = unknown>(
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***isLiveValue***:
  * checks whether a value is a Nexus DOM live binding.
  * @param value the value to narrow.

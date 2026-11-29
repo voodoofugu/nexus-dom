@@ -5,7 +5,7 @@ import type {
 } from "./types.js";
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ErrorBoundaryProps***:
  * provides the protected children and rendering error fallback.
  */
@@ -15,7 +15,7 @@ export interface ErrorBoundaryProps {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ErrorBoundary***:
  * replaces a failed render subtree with local recovery UI.
  * @description

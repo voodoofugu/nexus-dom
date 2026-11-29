@@ -22,7 +22,7 @@ function resolveTarget(target: ParentNode | string): ParentNode {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***hydrate***:
  * adopts server-rendered DOM and attaches client bindings, events and refs.
  * @description
@@ -62,7 +62,7 @@ export function hydrate<C = unknown>(
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***render***:
  * mounts JSX into a DOM container with an isolated renderer.
  * @param view JSX, a live value or another renderable value.

@@ -6,7 +6,7 @@ import { createStoreViewRegistry } from "./store-view.js";
 import type { Renderable, RendererOptions, RenderRoot } from "./types.js";
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***NexusDOMApp***:
  * owns DOM roots, lazy store instances and application resources.
  * @description
@@ -40,7 +40,7 @@ export interface NexusDOMApp {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***createApp***:
  * creates an application that resolves lazy stores and mounts DOM roots.
  * @returns an app with `render`, `hydrate` and `dispose`.
@@ -53,7 +53,7 @@ export interface NexusDOMApp {
 export function createApp(): NexusDOMApp;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***createApp***:
  * creates an application and mounts its first DOM root.
  * @param view JSX or another renderable value.

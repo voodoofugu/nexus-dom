@@ -11,7 +11,7 @@ import { serializeHydrationState } from "./hydration-state.js";
 import type { Renderable, VNode } from "./types.js";
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ServerRenderOptions***:
  * configures the root ID prefix and hydration output for `renderToString`.
  */
@@ -56,7 +56,7 @@ const styleText = (value: Record<string, unknown>) =>
     .join(";");
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***renderToString***:
  * renders JSX to an HTML string without a browser DOM.
  * @description

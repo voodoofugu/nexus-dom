@@ -4,7 +4,7 @@ import { nexusDOMError } from "./errors.js";
 type RecordAny = Record<string, any>;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ArrayKey***:
  * selects the state keys whose values are arrays.
  */
@@ -13,14 +13,14 @@ export type ArrayKey<S extends RecordAny> = {
 }[keyof S];
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ArrayItem***:
  * infers the element type of a mutable or readonly array.
  */
 export type ArrayItem<T> = T extends readonly (infer Item)[] ? Item : never;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ListOperation***:
  * describes a typed array mutation carried in `UpdateContext.meta`.
  */
@@ -44,7 +44,7 @@ type ListOperationWithoutId = ListOperation extends infer Operation
   : never;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ListController***:
  * updates a Nexus array and records the operation for keyed rendering.
  * @description
@@ -73,7 +73,7 @@ export interface ListController<Item> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ListHelpers***:
  * provides typed list operations for arrays in a Nexus store.
  */

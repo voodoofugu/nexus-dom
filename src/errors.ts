@@ -1,5 +1,5 @@
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***NexusDOMErrorCode***:
  * identifies a library error independently of its message text.
  */
@@ -26,7 +26,7 @@ export type NexusDOMErrorCode =
   | "UNSAFE_DOM_URL";
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***NexusDOMError***:
  * describes a renderer or application contract failure.
  * @description
