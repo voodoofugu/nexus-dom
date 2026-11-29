@@ -3,7 +3,7 @@ import { jsx, jsxs } from "nexus-dom/jsx-runtime";
 
 const sizes = [1_000, 10_000] as const;
 type Size = typeof sizes[number];
-type Row = { id: number; status: string; pressed: boolean };
+type Row = { id: number; status: string; pressed: boolean; style: Record<string, string> };
 interface Actions {
   refresh(alternate: boolean): void;
   moveLastToFront(): void;
@@ -16,6 +16,7 @@ function createModel(count: Size) {
     id,
     status: alternate ? "review" : "open",
     pressed: id === (alternate ? 1 : 0),
+    style: alternate ? { color: "blue" } : { color: "red", marginLeft: "4px" },
   }));
   const frames = [buildRows(false), buildRows(true)];
   const data = store({
@@ -35,9 +36,13 @@ function createModel(count: Size) {
     return $.rows.each((item) => jsxs("div", {
       "data-id": item.get().id,
       "data-status": item.status,
+      status: item.status,
+      title: item.status,
+      style: item.style,
       children: [
         jsx("button", { type: "button", "aria-pressed": item.pressed, children: "Select" }),
         jsx("input", { "aria-label": "Draft" }),
+        jsx("input", { type: "checkbox", checked: item.pressed }),
       ],
     }));
   }, [data]);
@@ -88,8 +93,16 @@ export function validateAttributeFixture(target: ParentNode) {
     actions.refresh(true);
     flush();
     for (const [index, row] of Array.from(host.children).entries()) {
-      if (row.getAttribute("data-status") !== "review" ||
-          pressed(row) !== String(index === 1)) throw new Error("Incorrect refreshed attributes");
+      const { style } = row as HTMLElement;
+      const checkbox = row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      if (
+        row.getAttribute("data-status") !== "review" ||
+        row.getAttribute("status") !== "review" ||
+        row.getAttribute("title") !== "review" ||
+        pressed(row) !== String(index === 1) ||
+        checkbox.checked !== (index === 1) ||
+        style.color !== "blue" || style.marginLeft !== ""
+      ) throw new Error("Incorrect refreshed row bindings");
     }
 
     actions.moveLastToFront();

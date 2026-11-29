@@ -833,6 +833,36 @@ layout, and 2.1 to 1.9 ms for the bulk update. The round-trip test hydrates
 the root while an attribute write is pending. The lazy ID path remains an
 isolated experiment.
 
+### Compact direct row properties
+
+The compact listener extends to direct row-field bindings for element
+properties and attributes. The existing property writer still chooses the
+DOM operation. Only a style binding retains its previous committed value.
+Hydration preserves edits to value, checked state and selection through
+the same form checks as the general binding path. The comparison gate now
+includes an unprefixed status, title, style and checked state alongside
+the prefixed attributes.
+
+Two interleaved Chromium A/B runs compared the implementation with
+`v1.0.0` on 10,000 rows. Each row has six direct row bindings
+(`data-status`, `status`, `title`, `style`, `aria-pressed` and `checked`).
+The run used 48 mounts, 120 refreshes and five forced-GC heap probes per
+build. Mount timings exclude layout.
+
+| Metric | v1.0.0 | Compact row properties |
+| --- | ---: | ---: |
+| Retained JS heap | 1,661 B/row | 1,143 B/row |
+| Mount, first run / repeat | 53.0 / 52.4 ms | 53.0 / 51.1 ms |
+| Bulk refresh, first run / repeat | 12.0 / 11.5 ms | 11.1 / 10.3 ms |
+
+The regression test covers keyed hydration, text input, checkbox and
+select edits, custom attributes, SVG attributes and style cleanup after
+coalesced updates. The retained heap reduction is the most consistent
+result. Computed values continue to use the subscription path that
+reports computation errors. The full gzip bundle including Nexus State
+grew by 14 bytes. The updated matrix and packaged SSR smoke passed in
+Chromium, Firefox and WebKit.
+
 ### November 24 browser comparison
 
 Production builds, 1,000 keyed rows, one local desktop run at 1× CPU.

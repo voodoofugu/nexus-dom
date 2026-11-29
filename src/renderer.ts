@@ -71,8 +71,9 @@ abstract class RowBinding<C> {
     private readonly scheduler: Scheduler<C>,
   ) {}
 
-  protected connect() {
-    this.write(this.field.get());
+  protected connect(preserveInitial = false) {
+    const value = this.field.get();
+    if (!preserveInitial) this.write(value);
     this.field.addListener(this);
     this.owner.addCleanup(this);
   }
@@ -108,20 +109,26 @@ class RowTextBinding<C> extends RowBinding<C> {
   }
 }
 
-class RowAttributeBinding<C> extends RowBinding<C> {
+class RowPropertyBinding<C> extends RowBinding<C> {
+  // Only style bindings retain the last committed value.
+  declare private previousStyle: unknown;
+
   constructor(
     field: RowField,
     private readonly element: Element,
     private readonly property: string,
     owner: Owner,
     scheduler: Scheduler<C>,
+    preserveInitial: boolean,
   ) {
     super(field, owner, scheduler);
-    this.connect();
+    this.connect(preserveInitial);
   }
 
   protected write(value: unknown) {
-    writeProperty(this.element, this.property, value, undefined);
+    const previous = this.previousStyle;
+    if (this.property === "style") this.previousStyle = value;
+    writeProperty(this.element, this.property, value, previous);
   }
 }
 
@@ -192,20 +199,14 @@ export function createDOMRenderer<C = unknown>(
         (error) => owner.handleError(error)
       );
     };
-    const field = getRowField(live);
-    let unsubscribe: (() => void) | undefined;
-    if (field) field.addListener(listener);
-    else if (supportsRenderErrors(live)) {
-      unsubscribe = subscribeForRender(live, listener, scheduleBindingError(listener, owner));
-    } else {
-      unsubscribe = live.subscribe(listener);
-    }
+    const unsubscribe = supportsRenderErrors(live)
+      ? subscribeForRender(live, listener, scheduleBindingError(listener, owner))
+      : live.subscribe(listener);
 
     owner.addCleanup(() => {
       active = false;
       scheduler.cancel(listener);
-      if (field) field.removeListener(listener);
-      else unsubscribe!();
+      unsubscribe();
     });
   };
 
@@ -736,14 +737,14 @@ export function createDOMRenderer<C = unknown>(
     if (property === "ref") attachRef(element, value, owner);
     else if (isEventProperty(property)) attachEvent(element, property, value, owner);
     else if (isLiveValue(value)) {
-      const field = property.startsWith("data-") || property.startsWith("aria-")
-        ? getRowField(value) : undefined;
-      if (field) new RowAttributeBinding(field, element, property, owner, scheduler);
+      const field = getRowField(value);
+      const preserveInitial = hydrating && hasEditedValue(element, property);
+      if (field) new RowPropertyBinding(field, element, property, owner, scheduler, preserveInitial);
       else attachLive(
         value,
         owner,
         (next, previous) => writeProperty(element, property, next, previous),
-        hydrating && hasEditedValue(element, property)
+        preserveInitial
       );
     } else if (!hydrating ||
         (property === "value" && element.localName === "select" && !hasEditedValue(element, property))) {

@@ -247,7 +247,7 @@ try {
     console.log("Heap diagnostics: skipped (requires Chromium CDP).");
   }
   await page.evaluate(() => window.validateAttributeWorkload());
-  console.log("10,000-row attribute workload: values, identity, focus, draft and disposal passed.");
+  console.log("10,000-row DOM binding workload: values, identity, focus, draft and disposal passed.");
 } finally {
   await browser?.close();
   server?.httpServer.close();

@@ -73,6 +73,65 @@ it("hydrates keyed attributes and cancels a pending write on disposal", () => {
   }
 });
 
+it("updates keyed custom attributes, styles and form properties after hydration", () => {
+  const initial = {
+    id: 1, status: "open" as string | null, value: "saved", checked: true, choice: "b", cx: 4,
+    style: { color: "red", marginLeft: "4px", "--tone": "red" } as Record<string, string> | null,
+  };
+  const state = createNexus({ state: { items: [initial] } });
+  const $ = bind(state);
+  const view = $.items.each((item) => (
+    <section status={item.status} style={item.style}>
+      <input value={item.value} />
+      <input type="checkbox" checked={item.checked} />
+      <select value={item.choice}>
+        <option value="a">A</option><option value="b">B</option><option value="c">C</option>
+      </select>
+      <svg><circle cx={item.cx} /></svg>
+    </section>
+  ));
+  const host = document.createElement("main");
+  host.innerHTML = renderToString(view, { hydration: true });
+  const row = host.querySelector("section")!;
+  const input = host.querySelector("input")!;
+  const checkbox = host.querySelector<HTMLInputElement>('[type="checkbox"]')!;
+  const select = host.querySelector("select")!;
+  input.value = "draft";
+  checkbox.checked = false;
+  select.value = "a";
+  const root = hydrate(view, host, { schedule: "manual" });
+  try {
+    expect(host.querySelector("section")).toBe(row);
+    expect(input.value).toBe("draft");
+    expect(checkbox.checked).toBe(false);
+    expect(select.value).toBe("a");
+    expect(row.getAttribute("status")).toBe("open");
+    expect(row.style.marginLeft).toBe("4px");
+
+    state.set({ items: [{ ...initial, status: "review", style: { backgroundColor: "green" } }] });
+    state.set({ items: [{ ...initial, status: "done", value: "updated", checked: false, choice: "c",
+      cx: 8, style: { color: "blue" } }] });
+    root.flush();
+    expect(row.getAttribute("status")).toBe("done");
+    expect(row.style.color).toBe("blue");
+    expect(row.style.marginLeft).toBe("");
+    expect(row.style.getPropertyValue("--tone")).toBe("");
+    expect(row.style.backgroundColor).toBe("");
+    expect(input.value).toBe("updated");
+    expect(select.value).toBe("c");
+    expect(row.querySelector("circle")?.getAttribute("cx")).toBe("8");
+
+    state.set({ items: [{ ...initial, status: null, style: null }] });
+    root.flush();
+    expect(row.hasAttribute("status")).toBe(false);
+    expect(row.hasAttribute("style")).toBe(false);
+    expect(checkbox.checked).toBe(true);
+    expect(host.querySelector("section")).toBe(row);
+  } finally {
+    root.dispose();
+  }
+});
+
 it.each(["innerHTML", "outerHTML", "srcDoc", "dangerouslySetInnerHTML", "onclick"])(
   "rejects %s in DOM rendering, SSR and hydration",
   (property) => {
