@@ -39,9 +39,8 @@ component. `component(render, { draft })` uses the same namespace.
 Reading one group's state subscribes the view to that store.
 Conditional reads add or remove subscriptions on the next render.
 
-The dogfood uses this form throughout. The keyed list uses `$.$select` to
-derive its rows from the issues and filters stores. Evaluate field-level
-tracking inside a group before choosing the release API.
+The dogfood uses this form throughout. The keyed list uses `select()` to
+derive its rows from fields in the issues and filters stores.
 
 ### Instance input
 

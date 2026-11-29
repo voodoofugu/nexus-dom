@@ -103,9 +103,15 @@ const app = createApp(<App />, "#app");
 <ul><div>
 
 `app.render(view, target, options?)` accepts renderer options and returns a
-root handle with its own `dispose()` and `flush()`.
+root handle with its own `dispose()` and `flush()`. Each call appends a new
+root, even when the target already has one. To replace a root, dispose its
+handle before calling `app.render()` again.
+Updates run in a microtask by default. Set `schedule: "animationFrame"`
+to align updates with paint or `schedule: "manual"` to flush them yourself.
 
 Use `app.onCleanup(cleanup)` to release an app-wide resource on disposal.
+If a cleanup throws, disposal still releases the remaining resources.
+Multiple failures are reported as an `AggregateError`.
 
 ```tsx
 const app = createApp();
@@ -205,6 +211,53 @@ const preferences = store({
 </div></ul>
 </details>
 
+<details><summary><b><code>createActs</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Defines an action slice you can keep in a separate file. Pass one slice or
+an array of slices to `store({ acts })`. Within an action method, `this`
+contains the actions from all slices in the store.
+Together the slices should define every method in the shared actions type.
+Give each action a unique name. If two slices use the same name, the store
+reports `DUPLICATE_ACTION` with the action name and both slice positions.
+
+**Parameters:**
+
+- `create` receives the same context as inline `acts`, including `get`,
+  `set`, `reset`, `refs`, `list` and `dependencies`.
+
+<br>
+
+**Example:**
+
+```ts
+// counter.acts.ts
+import { createActs } from "nexus-dom";
+
+type CounterState = { count: number };
+type CounterActs = { increment(): void };
+
+export const counterActs = createActs<CounterState, CounterActs>(({ get, set }) => ({
+  increment() {
+    set({ count: get("count") + 1 });
+  },
+}));
+```
+
+```ts
+// counter.store.ts
+import { store } from "nexus-dom";
+import { counterActs } from "./counter.acts.js";
+
+export const counter = store({ state: { count: 0 }, acts: counterActs });
+```
+
+</div></ul>
+</details>
+
 <details><summary><b><code>component</code></b></summary>
 <br>
 <ul><div>
@@ -216,7 +269,7 @@ its store scope and JSX props.
 
 **Parameters:**
 
-- `render` receives `{ state, $, acts, refs, id }` and the JSX props.
+- `render` receives `{ state, $, select, acts, refs, id }` and the JSX props.
 - `stores` (optional) accepts an array for flat access or a named object for
   namespaced access.
 
@@ -229,6 +282,35 @@ const title = store({ state: { text: "Issues" } });
 
 const Title = component(({ state }) => <h1>{state.title.text}</h1>, { title });
 ```
+
+<details><summary><b>Read state in render and event handlers</b></summary>
+<br>
+<ul><div>
+
+`state` gives you readonly store values. During render, reads track the
+top-level field in a flat scope or the store namespace in a named scope.
+Later reads, such as inside a click handler, get the current value without
+adding a subscription.
+
+| Stores passed to `component` | Read | What can rerender the component |
+| --- | --- | --- |
+| `[counter]` | `state.count` | A change to `count` |
+| `{ counter }` | `state.counter.count` | A change anywhere in `counter` |
+
+```tsx
+const Count = component(({ state }) => (
+  <button onClick={() => console.log(state.count)}>{state.count}</button>
+), [counter]);
+```
+
+The JSX read updates the button text. The click handler reads the latest
+count, even if the DOM update is still scheduled. A variable such as
+`const count = state.count` holds the value read at assignment. Use
+`state.count` inside the handler to read again. Use `$` when you want a
+live binding in JSX.
+
+</div></ul>
+</details>
 
 <details><summary><b>TypeScript Snippet:</b></summary>
 <br>
@@ -287,8 +369,8 @@ const Heading = workspaceComponent(
 ```
 
 > **✦ Note:** Reading `state.title.text` tracks the whole `title` store.
-> `$.title.text` binds one field. Use `$.title.$select` to derive a value within
-> that store, or `$.$select` to track fields across several stores. JSX
+> `$.title.text` binds one field. Use `select(({ title }) => title.text)`
+> to track only that field. The same `select()` can read across several stores. JSX
 > parent-child nesting leaves the child's declared scope unchanged.
 
 </div></ul>
@@ -321,7 +403,7 @@ const Field = component(({ id }) => {
 ```
 
 > **✦ Note:** Each component instance has its own ID, generated on first read.
-> Use the same `idPrefix` and initial tree on the server and client.
+> With hydration enabled, the browser reads the root ID prefix from the HTML.
 
 </div></ul>
 </details>
@@ -340,6 +422,7 @@ readers and live bindings.
 **Parameters:**
 
 - `value` is the next value or a function that receives the current value.
+- `context` (optional) labels the update for diagnostics.
 
 <br>
 
@@ -347,6 +430,43 @@ readers and live bindings.
 
 ```tsx
 <button onClick={() => $.count.set((count) => count + 1)}>{$.count}</button>
+```
+
+> **✦ Note:** A function passed to `.set()` runs as an updater. To store a
+> function as the value, return it from the updater, as in
+> `$.callback.set(() => nextCallback)`.
+
+</div></ul>
+</details>
+
+<details><summary><b><code>select</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Derives a live binding from the state fields read by a callback. Named
+stores use the same shape as `state`. The derived binding updates where
+it is used in JSX.
+Keep the callback free of side effects. It can run more than once during
+mount or when the renderer attaches a subscription.
+Reading a named store as a whole, for example by enumerating its keys, tracks
+that store as a whole.
+
+**Parameters:**
+
+- `project` reads store values and returns the derived value.
+- `isEqual` (optional) compares the previous and next value. The default
+  is `Object.is`.
+
+<br>
+
+**Example:**
+
+```tsx
+const Total = component(({ select }) => (
+  <output>{select(({ price, quantity }) => price * quantity)}</output>
+), [cart]);
 ```
 
 </div></ul>
@@ -393,7 +513,8 @@ component stays mounted when the branch updates.
 **Parameters:**
 
 - `project` receives the current value and returns JSX.
-- `options.key` (optional) keeps the branch mounted while the key stays equal.
+- `options.key` (optional) runs `project` again only when the key changes.
+  Live bindings already mounted inside the branch can still update.
 
 <br>
 
@@ -423,12 +544,16 @@ A shorthand for rendering a reactive array. With `.branch(items => items.map(...
 the array is rendered as one branch. With `.each()`, each row has its own
 key and lifecycle. Moving an item keeps its row, updating an item under the
 same key updates its live fields, and removing a key disposes its row.
+When the containing component rerenders, a list at the same position keeps
+compatible rows for the same live array or a new `select()` result from
+the same store scope. Filtered lists keep the rows whose IDs still appear
+in the result. Use a different surrounding JSX `key` if that position can
+switch between unrelated collections with overlapping IDs.
 
 **Parameters:**
 
-- `project` receives the row's live item and returns JSX.
-- `options.key` (optional) returns a unique key when the item's identity is
-  stored somewhere other than `id`.
+- `project(item, row)` returns JSX. Read `row.id` when you need the generated
+  DOM ID for that row.
 
 <br>
 
@@ -448,14 +573,38 @@ and call the store's action through `acts`.
 </ol>
 ```
 
-Each row has an internal identity. By default, the renderer uses a unique
-`id` field when available. With no unique `id`, operations such as
+Each row has an internal identity. The renderer uses a unique `id` field
+when available. With no unique `id`, operations such as
 `list(key).move(...)` can preserve the row directly. When the whole array is
 replaced, a row can be reused if its value matches uniquely. Ambiguous or
 new values get new rows.
 
-> **✦ Note:** Read `task.$id` to use the generated row ID in markup or tooling.
-> Read `task.id.get()` for the current ID from your data. Use
+If your API uses another name for a stable identifier, such as `slug`,
+map it to `id` when preparing the store data.
+
+For a list of strings or numbers, use the item itself as the binding.
+
+```tsx
+{$.tags.each((tag) => <li>{tag}</li>)}
+```
+
+If you need a DOM ID for the row, read it from the callback's second argument.
+
+```tsx
+{$.tags.each((tag, { id }) => <li id={id}>{tag}</li>)}
+```
+
+To hide a completed task in its row, use its live `done` field.
+
+```tsx
+{$.tasks.each((task) => task.done.if(null, <li>{task.title}</li>))}
+```
+
+> **✦ Note:** The row callback receives live bindings. Use `task.done.if(...)`
+> to update the row when `done` changes. If other parts of the UI need the
+> filtered array too, derive it with `select()` and call `.each()` on that value.
+>
+> `task.id` is the binding for the store's own `id` field. Use
 > `task.$field("get")` for fields that overlap a live-value method.
 
 </div></ul>
@@ -467,14 +616,27 @@ new values get new rows.
 
 **Description:**
 
-Call `list(key)` inside a store's action factory to update an array field.
-Along with the updated array, it records what changed. A direct binding such
-as `$.tasks.each(...)` can use that information to apply a move, insert,
-remove or replacement without scanning all keys.
+Call `list(key)` in a store action to update an array field in that store.
+`list("tasks").move(1, 0)` moves the second task to the first position and
+writes the resulting array to `state.tasks`. A direct `$.tasks.each(...)`
+binding can use the operation to move the existing DOM row without scanning
+every key. A filtered or sorted binding reconciles its own resulting array.
 
 **Parameters:**
 
 - `key` selects an array field in the store.
+
+**Methods:**
+
+Indices start at zero.
+
+- `append(...items)` adds items at the end.
+- `insert(index, ...items)` inserts items at an index.
+- `remove(index, count?)` removes items starting at an index. The default count is one.
+- `move(from, to)` moves one item to its new index.
+- `replace(index, item)` replaces one item.
+- `reverse()` reverses the array.
+- `batch(run)` runs several commands synchronously as one list update.
 
 <br>
 
@@ -484,6 +646,9 @@ remove or replacement without scanning all keys.
 const taskStore = store({
   state: { tasks: [{ id: 1, title: "Review" }, { id: 2, title: "Publish" }] },
   acts: ({ get, list }) => ({
+    add(task: { id: number; title: string }) {
+      list("tasks").append(task);
+    },
     moveToFront(id: number) {
       const index = get("tasks").findIndex((task) => task.id === id);
       if (index > 0) list("tasks").move(index, 0);
@@ -492,9 +657,24 @@ const taskStore = store({
 });
 ```
 
-> **✦ Note:** Use `list` when the action knows the operation. Setting the whole
-> array also works with `.each()` and uses keyed reconciliation. Use
-> `list(key).batch(...)` to commit several operations in one store update.
+For an array computed with `filter`, `map` or `toSorted`, an ordinary store
+`set({ tasks: nextTasks })` works with `.each()`. It matches rows by key.
+
+Use the batch callback's second argument to read the array after pending
+commands. The action's `get("tasks")` reads the committed store. Finish
+the commands synchronously within the callback.
+
+```ts
+list("tasks").batch((tasks, getTasks) => {
+  tasks.remove(0);
+  const index = getTasks().findIndex((task) => task.id === 2);
+  if (index > 0) tasks.move(index, 0);
+});
+```
+
+> **✦ Note:** Update the same array through the batch commands until the
+> callback returns. A direct write to that array causes `LIST_BATCH_CONFLICT`.
+> The direct write stays committed and the pending commands are discarded.
 
 </div></ul>
 </details>
@@ -530,7 +710,8 @@ again with current state.
 ```
 
 > **✦ Note:** The boundary handles initial render and scheduled rendering
-> updates. Handle event-handler and asynchronous errors at the call site.
+> updates, including failures in `.map()` and `select()` bindings used by
+> the subtree. Handle event-handler and asynchronous errors at the call site.
 
 </div></ul>
 </details>
@@ -554,7 +735,7 @@ Renders JSX to HTML synchronously. The browser can adopt that HTML with
 **Parameters:**
 
 - `view` is the JSX tree.
-- `options.hydration` adds the markers and store snapshots used by hydration.
+- `options.hydration` adds the markers, root ID prefix and any store snapshots.
 - `options.idPrefix` sets the prefix input for stable component IDs.
 
 <br>
@@ -565,10 +746,7 @@ Renders JSX to HTML synchronously. The browser can adopt that HTML with
 // Server
 import { renderToString } from "nexus-dom/server";
 
-const html = renderToString(<App />, {
-  hydration: true,
-  idPrefix: "account",
-});
+const html = renderToString(<App />, { hydration: true });
 ```
 
 ```tsx
@@ -576,17 +754,17 @@ const html = renderToString(<App />, {
 import { createApp } from "nexus-dom";
 
 const app = createApp();
-app.hydrate(<App />, "#app", { idPrefix: "account" });
+app.hydrate(<App />, "#app");
 ```
 
-> **✦ Note:** Render the same initial tree with the same `idPrefix`. Lazy-store
+> **✦ Note:** Render the same initial tree on the server and client. Lazy-store
 > snapshots must be JSON-safe. The browser receives them in the HTML, so keep
 > credentials and server-only data outside those stores.
 
-For independently rendered roots that carry lazy-store snapshots, use a
-fresh client app and a distinct `idPrefix` for each root. A DOM mismatch
-reports `HYDRATION_MISMATCH` through `onError` if provided, then mounts the
-root again.
+If you render multiple roots into one page, give each a distinct server
+`idPrefix`. Use a fresh client app for each root with lazy-store snapshots.
+A DOM mismatch reports `HYDRATION_MISMATCH` through `onError` if provided,
+then mounts the root again.
 
 </div></ul>
 </details>
@@ -607,6 +785,10 @@ root again.
 | `state.count`             | The component reruns when this key changes in a flat scope. |
 | `state.preferences.theme` | The component reruns when the observed store changes.       |
 | `$.count`                 | The attached text or property updates directly.             |
+
+Use `$.count.map(format)` to derive a binding from one field. Use
+`select(({ price, quantity }) => price * quantity)` to derive one
+from several fields.
 
 <br>
 

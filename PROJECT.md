@@ -10,8 +10,10 @@ It uses `nexus-state` internally to manage state and preserve update provenance.
 
 ## Rendering model
 
-A component can mix two subscription paths. Reading plain `state` tracks
-dependencies for a local rerender. A `$` binding connects a store field or
+A component can mix two subscription paths. Reading `state` during render
+tracks dependencies for a local rerender. A later read, including inside an
+event handler, gets the current value without changing those dependencies.
+A `$` binding connects a store field or
 selector directly to a DOM update through the scheduler. Commit callbacks
 receive the update context from the originating store change.
 
@@ -40,19 +42,25 @@ Fine-grained `$` bindings and keyed `.each(...)` update their own regions.
 - No general Virtual DOM or whole-tree reconciliation; tracked views only have
   a bounded positional fast path for stable plain-DOM shapes.
 - `.if()`, `.branch()` and `.each()` use the same ownership and cleanup model.
-- Keyed arrays use `liveArray.each(project, options?)`. Unchanged rows preserve DOM
+- Keyed arrays use `liveArray.each(project)`. Unchanged rows preserve DOM
   identity and ownership. Changed values update live item bindings in place.
-  Row IDs are lazy. A consumer can read `item.$id` without adding an ID
-  attribute to every row.
+  During a tracked rerender, a keyed region at the same position can keep
+  compatible rows for the same live source and refresh their projections.
+  Row IDs are lazy. Read `{ id }` in the callback's second argument when
+  a row needs a DOM ID.
 - General reorders use LIS to minimize physical moves. A store action's
   `list(key)` attaches operation metadata to the Nexus `UpdateContext`, so
   direct array bindings can skip the O(n) key scan for known operations.
+  The renderer checks the array revisions first. When an action coalesces
+  writes and the last operation covers only part of the change, it reconciles
+  the final array.
 - Keyed blocks prefer `ParentNode.moveBefore()` so modern browsers retain focus
   and DOM state during moves; `insertBefore()` remains the compatibility path.
 - `list(key).batch(...)` preserves an ordered set of operations and unique
   operation ids through one automatically batched Nexus notification. Arbitrary
   array replacement still uses O(n) reconciliation because identity alone does
   not describe a diff.
+  The batch callback can read pending operations through its array getter.
 - Keyed blocks and dynamic branches retain their actual top-level nodes. No
   wrapper elements or markers are required for these regions in server HTML.
 - DOM block references remain private renderer ownership. They are not stored in
@@ -63,6 +71,7 @@ Fine-grained `$` bindings and keyed `.each(...)` update their own regions.
 - `styled-atom` integration should use lifecycle ownership rather than merging its runtime into this package.
 - `app.dispose()` owns all roots and setup cleanups; `setup({ onCleanup })`
   provides lifecycle for sockets and other user runtime refs.
+  Disposal finishes before reporting a cleanup error.
 - SVG elements use their native namespace, and `animationFrame` scheduling is
   available for paint-aligned canvas/scroll-style workloads.
 - Initial mount failures dispose partial owners before rethrowing. Dynamic
@@ -91,7 +100,9 @@ Component scopes expose a lazy `id` string. Base IDs use the fixed
 and owner path. Typed keyed-row segments make identity
 independent of list position. Browser and server rendering now mirror tracked,
 dynamic, keyed and boundary ownership and produce matching IDs for the same
-explicit `idPrefix` and initial tree. A per-root claim map rejects the unlikely
+root prefix and initial tree. Hydration reads that prefix from the server HTML.
+Use distinct server prefixes for multiple roots on one page.
+A per-root claim map rejects the unlikely
 case of a 42-bit collision. Hydration uses the same traversal to recover
 structural boundaries. Paired server markers preserve reactive text nodes.
 
@@ -161,7 +172,7 @@ drilling or a provider hierarchy.
   general and exact moves, preserving focus in the tested cases, but cannot
   promise every other stateful-move behavior of the native primitive.
 - The complete tree-shaken renderer and `nexus-state` runtime currently measure
-  about `14.24 KB gzip`; actual application cost still depends on imported APIs
+  about `16.19 KiB gzip`; actual application cost still depends on imported APIs
   and bundler behavior.
 - Writable `$field.set(value | project)` covers small local
   changes without forcing one-off actions; actions remain the domain-command
@@ -206,8 +217,9 @@ drilling or a provider hierarchy.
 
 `1.0.0` is prepared with an MIT license and awaits publication to npm.
 `component` and `componentScope` are the tracked component
-API. Scoped `state` reads subscribe by namespace. Scoped `$.$select` provides
-field-level tracking for derived bindings.
+API. Scoped `state` reads subscribe by namespace. The component's
+`select()` tracks fields for derived bindings. Action modules use
+`createActs()` and share the same context as inline actions.
 
 The package smoke installs the tarball in an empty directory, then compiles
 and runs ESM and CommonJS consumers. Separate declaration trees let
@@ -343,13 +355,85 @@ median for an update plus DOM flush was about 0.13 ms at 1,000 rows and
 1.37 to 1.65 ms at 10,000 rows. The flat selector tracks fields and ran zero times. Its
 selection-only timing fell below the fixture's timing resolution.
 
-After adding field tracking to scoped `$.$select`, the scoped selector also
+After adding field tracking to the scoped selector, it also
 ran zero times at both row counts in the same fixture. The whole-namespace
 control deliberately enumerates the issues store and still runs on all 150
 updates. Ordinary `state` reads in a scoped component still subscribe at
 store granularity.
 
 Microbenchmarks are regression tools, not marketing evidence. Meaningful comparisons must use production browser builds and equal behavior. Measure initial mount, one-of-many updates, bulk updates, structural list changes, branch replacement, event storms, cleanup, heap retention and bundle size. Direct DOM is the lower bound; React, Preact Signals and Solid are comparison points once the model supports equivalent structural behavior.
+
+### November 29 API follow-up
+
+Compared the working tree with `1f4054d` on the same machine and with the
+same installed dependencies. The four-renderer fixture uses production
+builds, 1,000 rows, manual flush and forced layout. Chromium 158 at 1× CPU
+reported these medians in milliseconds:
+
+| Renderer | First mount | Warm mount | Replace one row | Last to first | Full reverse |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| nexus-dom at `1f4054d` | 14.4 | 1.4 | 0.5 | 0.6 | 1.4 |
+| nexus-dom working tree | 14.0 | 1.5 | 0.5 | 0.7 | 1.4 |
+| React | 14.2 | 1.5 | 0.6 | 2.3 | 2.3 |
+| Solid | 14.3 | 1.5 | 0.5 | 0.7 | 1.4 |
+| Preact Signals | 15.1 | 1.8 | 0.5 | 0.8 | 3.6 |
+
+Across two runs at 4× CPU, nexus-dom first mount changed from 17.1 to
+17.9–18.0 ms and warm mount from 6.2 to 6.3–6.4 ms. Full reverse moved from
+5.6–5.7 to 5.6–6.1 ms. Warm mount p95 changed in opposite directions across
+the two runs, and current reverse p95 varied from 6.5 to 11.3 ms. Treat
+the tail measurements as variable. The working tree
+preserved focus in all three engines. In the WebKit fixture, React also
+preserved focus. Solid and Preact Signals lost it.
+
+Chromium retained JS bytes per mounted row after forced GC:
+
+| Fixture | 1,000 rows before | 1,000 rows after | 10,000 rows before | 10,000 rows after |
+| --- | ---: | ---: | ---: | ---: |
+| Keyed static fields | 382 | 469 | 354 | 440 |
+| nexus-dom, one live field | 773 | 860 | 726 | 810 |
+| nexus-dom, two live fields | 1,074 | 1,134 | 1,033 | 1,069 |
+
+At 10,000 rows the competitor fixtures used 232 B/row for React, 557 for
+Solid and 755 for Preact Signals. These measurements exclude native DOM
+memory. The reactive nexus-dom fixtures returned close to baseline after
+disposal. The tree-shaken full ESM entry grew from 12.72 to 14.25 KiB gzip,
+or from 14.24 to 15.81 KiB with nexus-state included.
+
+A separate production fixture used the public `component` API with 1,000
+editable rows. The combined component read a tracked value and rendered
+`$.items.each(...)`. The split fixture used sibling components under a
+parent with no state reads. Across 240 warm samples per case, the combined
+component's last-to-first move went from 5.6 to 1.7 ms and an unrelated
+tracked update went from 5.5 to 0.7 ms. Both updates now preserve the same
+focused input and its draft. The split version moved in 0.9 ms on both
+revisions, and unrelated updates were below the timer's 0.1 ms resolution.
+The comparison covers direct live array bindings. The subsequent filtered
+list fix also reconciles `select()` results recreated within the same store
+scope. Standalone and live-only lists can release the row projection after
+mounting, since they have no tracked parent render to reconcile against.
+
+### November 29 filtered lists and heap
+
+Rebinding a recreated `select()` result keeps compatible rows at the same
+JSX position. The package smoke exercises focus and draft text in Chromium,
+Firefox and WebKit. Lists that cannot be patched by a tracked parent drop
+the row projection after mounting.
+
+The same Chromium retained-heap fixture after that change, in bytes per row:
+
+| Fixture | 1,000 rows before | 1,000 rows after | 10,000 rows before | 10,000 rows after |
+| --- | ---: | ---: | ---: | ---: |
+| Keyed static fields | 469 | 357 | 440 | 327 |
+| nexus-dom, one live field | 860 | 746 | 810 | 698 |
+| nexus-dom, two live fields | 1,134 | 1,068 | 1,069 | 1,005 |
+
+The 10,000-row comparison measured 232 B/row for React, 566 for Solid and
+755 for Preact Signals. These figures are retained JS heap for this fixture.
+Lists owned by a parent that tracks render state still keep the projection
+needed for local reconciliation. Their retained heap was not isolated here.
+The Chromium medians for warm mount and full reverse were 1.5 and 1.4 ms.
+The full ESM bundle with nexus-state included grew from 15.81 to 16.19 KiB gzip.
 
 ### November 24 browser comparison
 
@@ -376,7 +460,7 @@ median versus `1.4 ms` for rebuilding 1,000 rows; full reverse remains roughly
 equal. Keep the jsdom discrepancy as evidence that browser measurements,
 identity semantics and multiple reorder shapes all matter.
 
-The isolated Rollup/Terser ESM benchmark currently measures roughly `9.14 KB
+That run's isolated Rollup/Terser ESM benchmark measured roughly `9.14 KB
 gzip` for `bind`, `render` and `createDOMRenderer`, `12.31 KB` for `createApp`,
 and `12.72 KB` for the full main entry with `nexus-state` externalized.
 The same full entry is `14.24 KB gzip` with the tree-shaken dependency bundled.
