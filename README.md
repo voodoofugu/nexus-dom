@@ -21,6 +21,8 @@ that declares it as a dependency. A toolbar, a list and a details panel can
 share the same store across the component tree. Each app creates its own
 instance of a store on first use and disposes its resources with the app.
 Stores are powered by [`nexus-state`](https://github.com/voodoofugu/nexus-state).
+Import `persist` and the `UpdateContext` type from `nexus-dom` when you need
+persistence or update metadata. See [State integration](#state-integration).
 
 Read `state` to build JSX with ordinary JavaScript. Use `$` to bind a store
 field directly to text or a DOM property, and `select()` to derive a binding
@@ -193,22 +195,19 @@ when an individual root is removed.
 **Example:**
 
 ```ts
-import { persist, store } from "nexus-dom";
+import { store } from "nexus-dom";
 
 const preferences = store({
   state: { compact: false },
   acts: ({ reset }) => ({
     resetPreferences: () => reset("compact"),
   }),
-  mount({ nexus }) {
-    return persist(nexus, { key: "preferences", include: ["compact"] });
-  },
 });
 ```
 
 > **✦ Note:** Both hooks run on the client. `setup` prepares the first render.
-> `mount` runs after DOM insertion or hydration and can restore persisted
-> preferences. Both can return a cleanup.
+> `mount` runs after DOM insertion or hydration. Both can return a cleanup.
+> For persistent preferences, see [State integration](#state-integration).
 
 </div></ul>
 </details>
@@ -603,11 +602,24 @@ To hide a completed task in its row, use its live `done` field.
 ```
 
 > **✦ Note:** The row callback receives live bindings. Use `task.done.if(...)`
-> to update the row when `done` changes. If other parts of the UI need the
-> filtered array too, derive it with `select()` and call `.each()` on that value.
+> to update the row when `done` changes.
 >
 > `task.id` is the binding for the store's own `id` field. Use
 > `task.$field("get")` for fields that overlap a live-value method.
+
+Inside a component, use `select()` to derive a filtered array for the list
+and other bindings such as the number of open tasks.
+
+```tsx
+const openTasks = select(({ tasks }) => tasks.filter((task) => !task.done));
+
+return (
+  <section>
+    <p>Open tasks: {openTasks.map((tasks) => tasks.length)}</p>
+    <ul>{openTasks.each((task) => <li>{task.title}</li>)}</ul>
+  </section>
+);
+```
 
 </div></ul>
 </details>
@@ -714,6 +726,93 @@ again with current state.
 > **✦ Note:** The boundary handles initial render and scheduled rendering
 > updates, including failures in `.map()` and `select()` bindings used by
 > the subtree. Handle event-handler and asynchronous errors at the call site.
+
+</div></ul>
+</details>
+
+<a id="state-integration"></a>
+
+###### **— STATE INTEGRATION —**
+
+`nexus-dom` re-exports `persist` and the `UpdateContext` type from
+`nexus-state`. Use them with the stores you declare through `store()`.
+
+<details><summary><b><code>persist</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Restores saved store state and writes later changes to synchronous storage.
+Call it from `store({ mount })` to restore values after the first render or
+hydration. Return its cleanup so `app.dispose()` stops persistence.
+
+**Parameters:**
+
+- `nexus` is the store instance passed to `mount`.
+- `options.key` is the storage key.
+- `options.include` selects state fields. Omit it to save the whole state.
+- `options.storage` defaults to `localStorage` when available. You can pass
+  `sessionStorage` or a synchronous adapter with `getItem`, `setItem` and
+  `removeItem`.
+- `options.version` and `options.migrate` let you update older saved state.
+- `options.debounce` groups writes within a delay in milliseconds. Cleanup
+  and `pagehide` flush a pending write.
+- `options.onError` receives storage and JSON errors.
+
+<br>
+
+**Example:**
+
+```ts
+import { persist, store } from "nexus-dom";
+
+const preferences = store({
+  state: { compact: false, filter: "" },
+  mount({ nexus }) {
+    return persist(nexus, { key: "app-preferences", include: ["compact"] });
+  },
+});
+```
+
+> **✦ Note:** The store starts with its declared state or its SSR snapshot.
+> Saved values are applied when the first component using the store mounts.
+> The restore carries `source: "storage"` in its update context.
+
+</div></ul>
+</details>
+
+<details><summary><b><code>UpdateContext</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+A TypeScript type for metadata attached to a store update. Actions can
+pass it to `set()`, and store subscribers can read it.
+
+**Parameters:**
+
+- `source` identifies where the update came from.
+- `meta` optionally carries application data such as a request ID.
+
+<br>
+
+**Example:**
+
+```ts
+import { store, type UpdateContext } from "nexus-dom";
+
+const profile = store({
+  state: { name: "" },
+  acts: ({ set }) => ({
+    applyServerName(name: string, requestId: string) {
+      const context: UpdateContext = { source: "server", meta: { requestId } };
+      set({ name }, context);
+    },
+  }),
+});
+```
 
 </div></ul>
 </details>
