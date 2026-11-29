@@ -21,8 +21,7 @@ that declares it as a dependency. A toolbar, a list and a details panel can
 share the same store across the component tree. Each app creates its own
 instance of a store on first use and disposes its resources with the app.
 Stores are powered by [`nexus-state`](https://github.com/voodoofugu/nexus-state).
-Import `persist` and the `UpdateContext` type from `nexus-dom` when you need
-persistence or update metadata. See [State integration](#state-integration).
+See [Nexus-State integration](#nexus-state-integration) for action slices and persistence.
 
 Read `state` to build JSX with ordinary JavaScript. Use `$` to bind a store
 field directly to text or a DOM property, and `select()` to derive a binding
@@ -181,8 +180,9 @@ function SearchInput({ onResize }: { onResize: ResizeObserverCallback }) {
 
 **Description:**
 
-Declares a lazy store. Components that use the same descriptor in one app
-share its instance. Its resources live until `app.dispose()`, including
+Declares a lazy store. The app creates a Nexus instance when a component
+first uses the descriptor. Components that use the same descriptor in one
+app share that instance. Its resources live until `app.dispose()`, including
 when an individual root is removed.
 
 **Parameters:**
@@ -207,54 +207,7 @@ const preferences = store({
 
 > **✦ Note:** Both hooks run on the client. `setup` prepares the first render.
 > `mount` runs after DOM insertion or hydration. Both can return a cleanup.
-> For persistent preferences, see [State integration](#state-integration).
-
-</div></ul>
-</details>
-
-<details><summary><b><code>createActs</code></b></summary>
-<br>
-<ul><div>
-
-**Description:**
-
-Defines an action slice you can keep in a separate file. Pass one slice or
-an array of slices to `store({ acts })`. Within an action method, `this`
-contains the actions from all slices in the store.
-Together the slices should define every method in the shared actions type.
-Give each action a unique name. If two slices use the same name, the store
-reports `DUPLICATE_ACTION` with the action name and both slice positions.
-
-**Parameters:**
-
-- `create` receives the same context as inline `acts`, including `get`,
-  `set`, `reset`, `refs`, `list` and `dependencies`.
-
-<br>
-
-**Example:**
-
-```ts
-// counter.acts.ts
-import { createActs } from "nexus-dom";
-
-type CounterState = { count: number };
-type CounterActs = { increment(): void };
-
-export const counterActs = createActs<CounterState, CounterActs>(({ get, set }) => ({
-  increment() {
-    set({ count: get("count") + 1 });
-  },
-}));
-```
-
-```ts
-// counter.store.ts
-import { store } from "nexus-dom";
-import { counterActs } from "./counter.acts.js";
-
-export const counter = store({ state: { count: 0 }, acts: counterActs });
-```
+> For action slices and persistence, see [Nexus-State integration](#nexus-state-integration).
 
 </div></ul>
 </details>
@@ -730,12 +683,56 @@ again with current state.
 </div></ul>
 </details>
 
-<a id="state-integration"></a>
+<a id="nexus-state-integration"></a>
 
-###### **— STATE INTEGRATION —**
+###### **— NEXUS-STATE INTEGRATION —**
 
-`nexus-dom` re-exports `persist` and the `UpdateContext` type from
-`nexus-state`. Use them with the stores you declare through `store()`.
+<details><summary><b><code>createActs</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Defines an action slice using the `nexus-dom` store context. Pass one slice or
+an array of slices to `store({ acts })`. Within an action method, `this`
+contains the actions from all slices in the store.
+Together the slices should define every method in the shared actions type.
+Give each action a unique name. If two slices use the same name, the store
+reports `DUPLICATE_ACTION` with the action name and both slice positions.
+
+**Parameters:**
+
+- `create` receives the same context as inline `acts`, including `get`,
+  `set`, `reset`, `refs`, `list` and `dependencies`.
+
+<br>
+
+**Example:**
+
+```ts
+// counter.acts.ts
+import { createActs } from "nexus-dom";
+
+type CounterState = { count: number };
+type CounterActs = { increment(): void };
+
+export const counterActs = createActs<CounterState, CounterActs>(({ get, set }) => ({
+  increment() {
+    set({ count: get("count") + 1 });
+  },
+}));
+```
+
+```ts
+// counter.store.ts
+import { store } from "nexus-dom";
+import { counterActs } from "./counter.acts.js";
+
+export const counter = store({ state: { count: 0 }, acts: counterActs });
+```
+
+</div></ul>
+</details>
 
 <details><summary><b><code>persist</code></b></summary>
 <br>
@@ -778,41 +775,6 @@ const preferences = store({
 > **✦ Note:** The store starts with its declared state or its SSR snapshot.
 > Saved values are applied when the first component using the store mounts.
 > The restore carries `source: "storage"` in its update context.
-
-</div></ul>
-</details>
-
-<details><summary><b><code>UpdateContext</code></b></summary>
-<br>
-<ul><div>
-
-**Description:**
-
-A TypeScript type for metadata attached to a store update. Actions can
-pass it to `set()`, and store subscribers can read it.
-
-**Parameters:**
-
-- `source` identifies where the update came from.
-- `meta` optionally carries application data such as a request ID.
-
-<br>
-
-**Example:**
-
-```ts
-import { store, type UpdateContext } from "nexus-dom";
-
-const profile = store({
-  state: { name: "" },
-  acts: ({ set }) => ({
-    applyServerName(name: string, requestId: string) {
-      const context: UpdateContext = { source: "server", meta: { requestId } };
-      set({ name }, context);
-    },
-  }),
-});
-```
 
 </div></ul>
 </details>
