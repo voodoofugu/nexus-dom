@@ -32,14 +32,14 @@ const tasks = store({
   }),
 });
 
-const TaskRows = component(({ $, acts }) => (
+const TaskRows = component(({ select, state, acts }) => (
   <>
     <button type="button" id="move" onClick={acts.moveLastToFront}>
       Move last task to front
     </button>
-    <ol>
-      {$.items.each((task) => (
-        <li id={task.$id} data-task={task.title}>
+    <ol aria-label={`Tasks (${state.items.length})`}>
+      {select(({ items }) => items.filter((task) => task.title !== "")).each((task, { id }) => (
+        <li id={id} data-task={task.title}>
           <label>{task.title} <input /></label>
         </li>
       ))}

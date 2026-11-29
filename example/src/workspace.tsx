@@ -1,10 +1,9 @@
 /** @jsxImportSource nexus-dom */
 import { component, componentScope, persist, store } from "nexus-dom";
 import { createPlaygroundDiagnostics } from "./diagnostics.js";
+import { queryActs, searchActs, type IssueFilter, type IssueStatus } from "./filter-acts.js";
 
-type IssueStatus = "backlog" | "active" | "done";
 type IssuePriority = "low" | "medium" | "high";
-type IssueFilter = "all" | IssueStatus;
 
 interface Issue {
   id: number;
@@ -45,21 +44,7 @@ const preferences = store({
 const filters = store({
   state: { query: "", filter: "all" as IssueFilter },
   refs: { search: null as HTMLInputElement | null },
-  acts: ({ set, refs }) => ({
-    setQuery(query: string) {
-      set({ query });
-    },
-    clearQuery() {
-      set({ query: "" });
-      refs.search.current?.focus();
-    },
-    setFilter(filter: IssueFilter) {
-      set({ filter });
-    },
-    focusSearch() {
-      refs.search.current?.focus();
-    },
-  }),
+  acts: [queryActs, searchActs],
 });
 
 const issues = store({
@@ -214,9 +199,9 @@ export function createWorkspace() {
   );
 
   const IssueList = workspaceComponent(
-    ({ $, acts }) => {
+    ({ $, select, acts }) => {
       diagnostics.viewRun("issue-list");
-      const visibleIssues = $.$select((state) => {
+      const visibleIssues = select((state) => {
         const { query: search, filter } = state.filters;
         const query = search.trim().toLowerCase();
         return state.issues.items.filter((issue) => {

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 const directory = await mkdtemp(join(tmpdir(), "nexus-dom-package-"));
 const tsc = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
 const source = String.raw`
-import { component, componentScope, createApp, store } from "nexus-dom";
+import { component, componentScope, createActs, createApp, store } from "nexus-dom";
 import { jsx } from "nexus-dom/jsx-runtime";
 import { jsxDEV } from "nexus-dom/jsx-dev-runtime";
 import { renderToString } from "nexus-dom/server";
@@ -33,6 +33,19 @@ if ("view" in app || "$" in app || "nexus" in app || "list" in app) {
 app.dispose();
 const html = renderToString(jsxDEV(Title, {}));
 if (html !== "<p>ready</p>") throw new Error("Unexpected SSR output: " + html);
+const counterActs = createActs<{ count: number }, { increment(): void }>(({ get, set }) => ({
+  increment() {
+    set({ count: get("count") + 1 });
+  },
+}));
+const counter = store({ state: { count: 2 }, acts: counterActs });
+const Counter = component(({ acts, select }) => {
+  const increment: () => void = acts.increment;
+  return jsx("button", { onClick: increment, children: select(({ count }) => count * 2) });
+}, [counter]);
+if (renderToString(jsx(Counter, {})) !== "<button>4</button>") {
+  throw new Error("Expected a typed action slice and a derived binding");
+}
 const Field = component(({ id }) => {
   const inputId: string = id;
   return jsx("input", { id: inputId });
@@ -43,8 +56,8 @@ if (!/^<input id="nxs-[A-Za-z0-9]{7}">$/.test(field)) {
 }
 const tasks = store({ state: { items: ["Draft"] } });
 const Tasks = component(({ $ }) =>
-  jsx("ul", { children: $.items.each((task) => (
-    jsx("li", { id: task.$id, children: task.branch((title) => title) })
+  jsx("ul", { children: $.items.each((task, { id }) => (
+    jsx("li", { id, children: task.branch((title) => title) })
   )) }), [tasks]
 );
 const list = renderToString(jsx(Tasks, {}));

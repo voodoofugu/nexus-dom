@@ -1,4 +1,5 @@
 import { Owner } from "./owner.js";
+import { disposeNodes, runDisposal, throwAfterDisposal } from "./disposal.js";
 import type { Scheduler } from "./scheduler.js";
 import { sameDependencies, trackSelector } from "./tracking.js";
 import type { Renderable, TrackedViewVNode } from "./types.js";
@@ -9,6 +10,7 @@ interface MountTrackedViewOptions<C> {
   vnode: TrackedViewVNode;
   scheduler: Scheduler<C>;
   renderInto(view: Renderable, target: Node, owner: Owner): void;
+  preparePatch(owner: Owner): void;
   reconcile(
     previous: Renderable,
     next: Renderable,
@@ -32,6 +34,7 @@ export function mountTrackedView<C>({
   vnode,
   scheduler,
   renderInto,
+  preparePatch,
   reconcile,
   hydration,
 }: MountTrackedViewOptions<C>) {
@@ -49,10 +52,11 @@ export function mountTrackedView<C>({
   const branchId = owner.reserveIdSegment("t");
 
   const clearBranch = () => {
-    branchOwner?.dispose();
+    const previousOwner = branchOwner;
+    const previousNodes = branchNodes;
     branchOwner = undefined;
-    for (const node of branchNodes) node.parentNode?.removeChild(node);
     branchNodes = [];
+    disposeNodes(previousOwner, previousNodes);
   };
 
   function handle(_state: Record<string, unknown>, context?: unknown) {
@@ -86,28 +90,31 @@ export function mountTrackedView<C>({
     }
 
     const nextOwner = new Owner(owner, true, branchId);
+    if (tracked.dependencies.length > 0) preparePatch(nextOwner);
     const fragment = document.createDocumentFragment();
     try {
       renderInto(tracked.value, fragment, nextOwner);
       updateSubscription(tracked.dependencies);
     } catch (error) {
-      nextOwner.dispose();
-      throw error;
+      throwAfterDisposal(error, () => nextOwner.dispose());
     }
 
     const nextNodes = Array.from(fragment.childNodes);
-    clearBranch();
-    branchOwner = nextOwner;
-    branchNodes = nextNodes;
-    branchView = tracked.value;
-    end.parentNode?.insertBefore(fragment, end);
-    if (owner.isMounted()) nextOwner.mount();
+    runDisposal((attempt) => {
+      attempt(clearBranch);
+      branchOwner = nextOwner;
+      branchNodes = nextNodes;
+      branchView = tracked.value;
+      end.parentNode?.insertBefore(fragment, end);
+      if (owner.isMounted()) nextOwner.mount();
+    });
   }
 
   let hydrationNext: Node | null | undefined;
   if (hydration) {
     const tracked = vnode.track?.() ?? trackSelector(vnode.source.get(), vnode.project);
     const nextOwner = new Owner(owner, true, branchId);
+    if (tracked.dependencies.length > 0) preparePatch(nextOwner);
     const previous = hydration.node
       ? hydration.node.previousSibling
       : target.lastChild;
@@ -120,8 +127,7 @@ export function mountTrackedView<C>({
       );
       updateSubscription(tracked.dependencies);
     } catch (error) {
-      nextOwner.dispose();
-      throw error;
+      throwAfterDisposal(error, () => nextOwner.dispose());
     }
     target.insertBefore(end, hydrationNext);
     const nextNodes: Node[] = [];
@@ -139,8 +145,11 @@ export function mountTrackedView<C>({
     active = false;
     scheduler.cancel(token);
     unsubscribe();
-    clearBranch();
-    end.parentNode?.removeChild(end);
+    try {
+      clearBranch();
+    } finally {
+      end.parentNode?.removeChild(end);
+    }
   });
   if (vnode.mountStores) branchOwner?.addMount(vnode.mountStores);
 

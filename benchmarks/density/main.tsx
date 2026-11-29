@@ -90,25 +90,25 @@ function runSelectorSelectionCase(strategy: "namespace" | "scope-field" | "field
   });
   const filters = store({ state: { query: "Issue" } });
   let runs = 0;
-  const filter = (items: { id: number; title: string }[], query: string) => {
+  const filter = (items: readonly { id: number; title: string }[], query: string) => {
     runs++;
     return items.filter((item) => item.title.includes(query));
   };
   const scope = componentScope({ issues, filters });
-  const Scoped = scope(({ $ }) => (
+  const Scoped = scope(({ $, select }) => (
     <>
       <output>{$.issues.selectedIssueId}</output>
-      <ul>{$.$select(({ issues, filters }) => {
+      <ul>{select(({ issues, filters }) => {
         if (strategy === "namespace") Reflect.ownKeys(issues);
         return filter(issues.items, filters.query);
       })
         .each(($item) => <li>{$item.title}</li>)}</ul>
     </>
   ));
-  const Flat = component(({ $ }) => (
+  const Flat = component(({ $, select }) => (
     <>
       <output>{$.selectedIssueId}</output>
-      <ul>{$.$select(({ items, query }) => filter(items, query))
+      <ul>{select(({ items, query }) => filter(items, query))
         .each(($item) => <li>{$item.title}</li>)}</ul>
     </>
   ), [issues, filters]);

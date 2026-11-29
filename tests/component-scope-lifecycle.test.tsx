@@ -92,7 +92,7 @@ it("transfers a scoped store only when a server view reads it", () => {
   const Counter = workspaceComponent(({ $ }) => (
     <button onClick={() => $.model.count.set((value) => value + 1)}>{$.model.count}</button>
   ));
-  expect(renderToString(<Static />, { hydration: true })).toBe("<p>Static</p>");
+  expect(renderToString(<Static />)).toBe("<p>Static</p>");
   const host = document.createElement("div");
   host.innerHTML = renderToString(<Counter />, { hydration: true });
   const button = host.querySelector("button")!;

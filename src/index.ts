@@ -8,7 +8,7 @@ export type { NexusDOMErrorCode } from "./errors.js";
 export type { NexusDOMApp } from "./app.js";
 export type { ListController, ListOperation } from "./list.js";
 export { onCleanup } from "./owner.js";
-export { component, componentScope, store } from "./store-view.js";
+export { component, componentScope, createActs, store } from "./store-view.js";
 export type {
   DependencyActs,
   DependencyRefs,
@@ -31,9 +31,11 @@ export type {
   Component,
   ErrorBoundaryFallback,
   LiveItem,
+  LiveRowContext,
   LiveValue,
   Renderable,
   RenderRoot,
   RendererOptions,
+  Select,
   VNode,
 } from "./types.js";

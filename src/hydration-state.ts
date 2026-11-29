@@ -5,6 +5,7 @@ const STATE_PREFIX = "nxs:s";
 
 interface HydrationStatePayload {
   v: 1;
+  idPrefix?: string;
   stores: readonly StoreSnapshot[];
 }
 
@@ -105,6 +106,7 @@ const parsePayload = (value: string): HydrationStatePayload => {
     !payload ||
     typeof payload !== "object" ||
     (payload as Partial<HydrationStatePayload>).v !== 1 ||
+    ("idPrefix" in payload && typeof payload.idPrefix !== "string") ||
     !Array.isArray((payload as Partial<HydrationStatePayload>).stores) ||
     !(payload as HydrationStatePayload).stores.every(isSnapshot)
   ) {
@@ -117,14 +119,15 @@ const parsePayload = (value: string): HydrationStatePayload => {
 };
 
 export const serializeHydrationState = (
-  stores: readonly StoreSnapshot[]
+  stores: readonly StoreSnapshot[],
+  idPrefix: string
 ) => {
   stores.forEach((snapshot, index) =>
     assertJSONValue(snapshot.state, `stores[${index}].state`, new Set())
   );
   let json: string;
   try {
-    json = JSON.stringify({ v: 1, stores } satisfies HydrationStatePayload);
+    json = JSON.stringify({ v: 1, idPrefix, stores } satisfies HydrationStatePayload);
   } catch (error) {
     throw nexusDOMError(
       "HYDRATION_STATE_INVALID",
@@ -140,7 +143,7 @@ export const serializeHydrationState = (
   return `<!--${STATE_PREFIX}${safe}-->`;
 };
 
-export const takeHydrationState = (target: ParentNode) => {
+export const takeHydrationState = (target: ParentNode, expectedIdPrefix?: string) => {
   const markers = Array.from(target.childNodes).filter(
     (node): node is Comment =>
       node.nodeType === 8 &&
@@ -157,6 +160,16 @@ export const takeHydrationState = (target: ParentNode) => {
   const payload = parsePayload(
     (marker.nodeValue ?? "").slice(STATE_PREFIX.length)
   );
+  if (
+    expectedIdPrefix !== undefined &&
+    payload.idPrefix !== undefined &&
+    expectedIdPrefix !== payload.idPrefix
+  ) {
+    throw nexusDOMError(
+      "HYDRATION_STATE_INVALID",
+      "The client idPrefix does not match the server's. Omit it to use the server prefix."
+    );
+  }
   marker.parentNode?.removeChild(marker);
-  return payload.stores;
+  return payload;
 };

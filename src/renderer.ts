@@ -1,6 +1,6 @@
-import { isLiveValue } from "./live.js";
+import { isLiveValue, sameListSource, subscribeForRender, supportsRenderErrors } from "./live.js";
 import { checkedDOMValue } from "./dom-prop-policy.js";
-import { mountKeyedRegion } from "./keyed.js";
+import { mountKeyedRegion, type MountedKeyedRegion } from "./keyed.js";
 import {
   eventName,
   formatText,
@@ -11,11 +11,18 @@ import { Owner, withOwner } from "./owner.js";
 import { createScheduler } from "./scheduler.js";
 import { mountTrackedView } from "./view.js";
 import { NexusDOMError, nexusDOMError } from "./errors.js";
+import {
+  disposeAfterFailure,
+  disposeNodes,
+  runDisposal,
+  throwAfterDisposal,
+} from "./disposal.js";
 import { TEXT_END, TEXT_START } from "./hydration-markers.js";
 import type {
   DOMRenderer,
   ElementVNode,
   ErrorBoundaryFallback,
+  KeyedVNode,
   LiveValue,
   MountedRoot,
   Renderable,
@@ -40,7 +47,7 @@ interface RefRecord {
   attached: boolean;
 }
 
-type PatchValue = string | number | bigint | ElementVNode | LiveValue<unknown, unknown>;
+type PatchValue = string | number | bigint | ElementVNode | KeyedVNode | LiveValue<unknown, unknown>;
 
 function createElement(document: Document, target: Node, type: string) {
   const parent = target instanceof Element ? target : undefined;
@@ -73,6 +80,16 @@ export function createDOMRenderer<C = unknown>(
   const scheduler = createScheduler(options);
   const eventRecords = new WeakMap<Element, Map<string, EventRecord>>();
   const refRecords = new WeakMap<Element, RefRecord>();
+  const keyedRegions = new WeakMap<Node, MountedKeyedRegion>();
+  const patchableOwners = new WeakSet<Owner>();
+  const preparePatch = (owner: Owner) => { patchableOwners.add(owner); };
+  const registerKeyed = (region: MountedKeyedRegion) => keyedRegions.set(region.start, region);
+
+  const scheduleBindingError = (token: object, owner: Owner) =>
+    (error: unknown, context?: unknown) => {
+      scheduler.enqueue(token, () => { throw error; }, context as C | undefined,
+        (failure) => owner.handleError(failure));
+    };
 
   const attachLive = (
     live: LiveValue<unknown, unknown>,
@@ -98,7 +115,9 @@ export function createDOMRenderer<C = unknown>(
         (error) => owner.handleError(error)
       );
     };
-    const unsubscribe = live.subscribe(listener);
+    const unsubscribe = supportsRenderErrors(live)
+      ? subscribeForRender(live, listener, scheduleBindingError(listener, owner))
+      : live.subscribe(listener);
 
     owner.addCleanup(() => {
       active = false;
@@ -140,17 +159,17 @@ export function createDOMRenderer<C = unknown>(
       try {
         renderInto(view, fragment, nextOwner);
       } catch (error) {
-        nextOwner.dispose();
-        throw error;
+        throwAfterDisposal(error, () => nextOwner.dispose());
       }
 
       const nextNodes = Array.from(fragment.childNodes);
-      branchOwner?.dispose();
-      for (const node of branchNodes) node.parentNode?.removeChild(node);
-      branchOwner = nextOwner;
-      branchNodes = nextNodes;
-      end.parentNode?.insertBefore(fragment, end);
-      if (boundaryOwner.isMounted()) nextOwner.mount();
+      runDisposal((attempt) => {
+        attempt(() => disposeNodes(branchOwner, branchNodes));
+        branchOwner = nextOwner;
+        branchNodes = nextNodes;
+        end.parentNode?.insertBefore(fragment, end);
+        if (boundaryOwner.isMounted()) nextOwner.mount();
+      });
     };
 
     const reset = () => {
@@ -189,8 +208,7 @@ export function createDOMRenderer<C = unknown>(
             hydration.node
           );
         } catch (error) {
-          nextOwner.dispose();
-          throw error;
+          throwAfterDisposal(error, () => nextOwner.dispose());
         }
         target.insertBefore(end, hydrationNext);
         const nextNodes: Node[] = [];
@@ -220,11 +238,15 @@ export function createDOMRenderer<C = unknown>(
 
     boundaryOwner.addCleanup(() => {
       active = false;
-      branchOwner?.dispose();
+      const previousOwner = branchOwner;
+      const previousNodes = branchNodes;
       branchOwner = undefined;
-      for (const node of branchNodes) node.parentNode?.removeChild(node);
       branchNodes = [];
-      end.parentNode?.removeChild(end);
+      try {
+        disposeNodes(previousOwner, previousNodes);
+      } finally {
+        end.parentNode?.removeChild(end);
+      }
     });
 
     return hydrationNext;
@@ -241,12 +263,14 @@ export function createDOMRenderer<C = unknown>(
       const listener: EventListener = (event) => {
         if (typeof handler === "function") handler(event);
       };
-      const unsubscribe = value.subscribe((next) => {
+      const unsubscribe = subscribeForRender(value, (next) => {
         handler = next;
-      });
+        scheduler.cancel(listener);
+      }, scheduleBindingError(listener, owner));
       element.addEventListener(eventName(property), listener);
       owner.addCleanup(() => {
         unsubscribe();
+        scheduler.cancel(listener);
         element.removeEventListener(eventName(property), listener);
       });
       return;
@@ -314,7 +338,7 @@ export function createDOMRenderer<C = unknown>(
     if (vnode.kind === "fragment") {
       return flattenPatchValues(vnode.props.children as Renderable, values);
     }
-    if (vnode.kind !== "element") return false;
+    if (vnode.kind !== "element" && vnode.kind !== "keyed") return false;
     values.push(vnode);
     return true;
   };
@@ -338,10 +362,31 @@ export function createDOMRenderer<C = unknown>(
     return true;
   };
 
-  const canPatchValue = (previous: PatchValue, next: PatchValue): boolean => {
+  const patchNodes = (values: PatchValue[], first: Node | null, end: Node | null) => {
+    const nodes: Node[] = [];
+    let node = first;
+    for (const value of values) {
+      if (!node || node === end) return;
+      nodes.push(node);
+      const region = keyedRegions.get(node);
+      if (region) {
+        if (typeof value !== "object" || isLiveValue(value) || value.kind !== "keyed") return;
+        node = region.end.nextSibling;
+      } else {
+        node = node.nextSibling;
+      }
+    }
+    if (node === end) return nodes;
+  };
+
+  const canPatchValue = (previous: PatchValue, next: PatchValue, node: Node): boolean => {
     if (isLiveValue(previous) || isLiveValue(next)) return previous === next;
     if (typeof previous !== "object" || typeof next !== "object") {
       return typeof previous !== "object" && typeof next !== "object";
+    }
+    if (previous.kind === "keyed" || next.kind === "keyed") {
+      return previous.kind === "keyed" && next.kind === "keyed" &&
+        sameListSource(previous.source, next.source) && keyedRegions.has(node);
     }
     if (
       previous.type !== next.type ||
@@ -352,13 +397,15 @@ export function createDOMRenderer<C = unknown>(
     }
     const previousChildren: PatchValue[] = [];
     const nextChildren: PatchValue[] = [];
-    return (
+    if (!(
+      node instanceof Element &&
       flattenPatchValues(previous.props.children as Renderable, previousChildren) &&
       flattenPatchValues(next.props.children as Renderable, nextChildren) &&
-      previousChildren.length === nextChildren.length &&
-      previousChildren.every((child, index) =>
-        canPatchValue(child, nextChildren[index]!)
-      )
+      previousChildren.length === nextChildren.length
+    )) return false;
+    const nodes = patchNodes(previousChildren, node.firstChild, null);
+    return !!nodes && previousChildren.every((child, index) =>
+      canPatchValue(child, nextChildren[index]!, nodes[index]!)
     );
   };
 
@@ -408,6 +455,10 @@ export function createDOMRenderer<C = unknown>(
       if (node.nodeType === Node.TEXT_NODE) node.nodeValue = formatText(next);
       return;
     }
+    if (previous.kind === "keyed" || next.kind === "keyed") {
+      if (next.kind === "keyed") keyedRegions.get(node)?.update(next);
+      return;
+    }
     if (!(node instanceof Element)) return;
     const properties = new Set([
       ...Object.keys(previous.props),
@@ -430,8 +481,9 @@ export function createDOMRenderer<C = unknown>(
     const nextChildren: PatchValue[] = [];
     flattenPatchValues(previous.props.children as Renderable, previousChildren);
     flattenPatchValues(next.props.children as Renderable, nextChildren);
+    const children = patchNodes(previousChildren, node.firstChild, null)!;
     previousChildren.forEach((child, index) => {
-      patchValue(child, nextChildren[index]!, node.childNodes[index]!, owner);
+      patchValue(child, nextChildren[index]!, children[index]!, owner);
     });
   };
 
@@ -446,16 +498,16 @@ export function createDOMRenderer<C = unknown>(
     if (
       !flattenPatchValues(previous, previousValues) ||
       !flattenPatchValues(next, nextValues) ||
-      previousValues.length !== nextValues.length ||
-      previousValues.length !== nodes.length ||
-      !previousValues.every((value, index) =>
-        canPatchValue(value, nextValues[index]!)
-      )
+      previousValues.length !== nextValues.length
     ) {
       return false;
     }
+    const current = patchNodes(previousValues, nodes[0] ?? null, nodes.at(-1)?.nextSibling ?? null);
+    if (!current || !previousValues.every((value, index) =>
+      canPatchValue(value, nextValues[index]!, current[index]!)
+    )) return false;
     previousValues.forEach((value, index) => {
-      patchValue(value, nextValues[index]!, nodes[index]!, owner);
+      patchValue(value, nextValues[index]!, current[index]!, owner);
     });
     return true;
   };
@@ -489,10 +541,11 @@ export function createDOMRenderer<C = unknown>(
     const token = {};
 
     const clearBranch = () => {
-      branchOwner?.dispose();
+      const previousOwner = branchOwner;
+      const previousNodes = branchNodes;
       branchOwner = undefined;
-      for (const node of branchNodes) node.parentNode?.removeChild(node);
       branchNodes = [];
+      disposeNodes(previousOwner, previousNodes);
     };
 
     const mountBranch = () => {
@@ -501,15 +554,16 @@ export function createDOMRenderer<C = unknown>(
       try {
         renderInto(project(nextValue), fragment, nextOwner);
       } catch (error) {
-        nextOwner.dispose();
-        throw error;
+        throwAfterDisposal(error, () => nextOwner.dispose());
       }
       const nextNodes = Array.from(fragment.childNodes);
-      clearBranch();
-      branchOwner = nextOwner;
-      branchNodes = nextNodes;
-      end.parentNode?.insertBefore(fragment, end);
-      if (owner.isMounted()) nextOwner.mount();
+      runDisposal((attempt) => {
+        attempt(clearBranch);
+        branchOwner = nextOwner;
+        branchNodes = nextNodes;
+        end.parentNode?.insertBefore(fragment, end);
+        if (owner.isMounted()) nextOwner.mount();
+      });
     };
 
     let hydrationNext: Node | null | undefined;
@@ -526,8 +580,7 @@ export function createDOMRenderer<C = unknown>(
           hydration.node
         );
       } catch (error) {
-        nextOwner.dispose();
-        throw error;
+        throwAfterDisposal(error, () => nextOwner.dispose());
       }
       target.insertBefore(end, hydrationNext);
       const nextNodes: Node[] = [];
@@ -540,29 +593,33 @@ export function createDOMRenderer<C = unknown>(
       branchNodes = nextNodes;
     } else mountBranch();
 
-    const unsubscribe = source.subscribe((value, context) => {
+    const unsubscribe = subscribeForRender(source, (value, context) => {
       nextValue = value;
-      if (structuralKey) {
-        const nextKey = structuralKey(value);
-        if (Object.is(currentKey, nextKey)) return;
-        currentKey = nextKey;
-      }
       scheduler.enqueue(
         token,
         () => {
           if (!active) return;
+          if (structuralKey) {
+            const nextKey = structuralKey(nextValue);
+            if (Object.is(currentKey, nextKey)) return;
+            currentKey = nextKey;
+          }
           mountBranch();
         },
         context as C | undefined,
         (error) => owner.handleError(error)
       );
-    });
+    }, scheduleBindingError(token, owner));
 
     owner.addCleanup(() => {
       active = false;
       scheduler.cancel(token);
       unsubscribe();
-      clearBranch();
+      try {
+        clearBranch();
+      } finally {
+        end.parentNode?.removeChild(end);
+      }
     });
 
     return hydrationNext;
@@ -585,7 +642,10 @@ export function createDOMRenderer<C = unknown>(
       return;
     }
     if (vnode.kind === "keyed") {
-      mountKeyedRegion({ target, owner, vnode, scheduler, renderInto });
+      mountKeyedRegion({
+        target, owner, vnode, scheduler, renderInto, reconcileView, preparePatch,
+        ...(patchableOwners.has(owner) ? { register: registerKeyed } : {}),
+      });
       return;
     }
 
@@ -596,6 +656,7 @@ export function createDOMRenderer<C = unknown>(
         vnode,
         scheduler,
         renderInto,
+        preparePatch,
         reconcile: reconcileView,
       });
       return;
@@ -795,6 +856,7 @@ export function createDOMRenderer<C = unknown>(
         vnode,
         scheduler,
         renderInto,
+        preparePatch,
         reconcile: reconcileView,
         hydration: { node, hydrateInto },
       });
@@ -818,6 +880,9 @@ export function createDOMRenderer<C = unknown>(
         vnode,
         scheduler,
         renderInto,
+        reconcileView,
+        preparePatch,
+        ...(patchableOwners.has(owner) ? { register: registerKeyed } : {}),
         hydration: { node, hydrateInto },
       });
       return next === undefined ? node : next;
@@ -879,9 +944,7 @@ export function createDOMRenderer<C = unknown>(
       container.appendChild(fragment);
       owner.mount();
     } catch (error) {
-      owner.dispose();
-      for (const node of nodes) node.parentNode?.removeChild(node);
-      throw error;
+      throwAfterDisposal(error, () => disposeNodes(owner, nodes));
     }
 
     let disposed = false;
@@ -889,8 +952,7 @@ export function createDOMRenderer<C = unknown>(
       dispose() {
         if (disposed) return;
         disposed = true;
-        owner.dispose();
-        for (const node of nodes) node.parentNode?.removeChild(node);
+        disposeNodes(owner, nodes);
       },
     };
   };
@@ -911,27 +973,22 @@ export function createDOMRenderer<C = unknown>(
         );
         if (remaining) mismatch("the end of the hydration root", remaining);
       } catch (error) {
-        owner.dispose();
-        if (
-          error instanceof NexusDOMError &&
-          error.code === "HYDRATION_MISMATCH"
-        ) {
-          options.onError?.(error);
-          while (container.firstChild) {
-            container.removeChild(container.firstChild);
-          }
-          return mountRoot(view, container, idPrefix, true);
+        disposeAfterFailure(error, () => owner.dispose());
+        if (!(error instanceof NexusDOMError) || error.code !== "HYDRATION_MISMATCH") {
+          throw error;
         }
-        throw error;
+        options.onError?.(error);
+        while (container.firstChild) {
+          container.removeChild(container.firstChild);
+        }
+        return mountRoot(view, container, idPrefix, true);
       }
       const nodes = Array.from(container.childNodes);
       try {
         storeViews?.completeRestore?.();
         owner.mount();
       } catch (error) {
-        owner.dispose();
-        for (const node of nodes) node.parentNode?.removeChild(node);
-        throw error;
+        throwAfterDisposal(error, () => disposeNodes(owner, nodes));
       }
 
       let disposed = false;
@@ -939,8 +996,7 @@ export function createDOMRenderer<C = unknown>(
         dispose() {
           if (disposed) return;
           disposed = true;
-          owner.dispose();
-          for (const node of nodes) node.parentNode?.removeChild(node);
+          disposeNodes(owner, nodes);
         },
       };
     },

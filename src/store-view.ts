@@ -7,14 +7,22 @@ import {
   type UpdateContext,
 } from "nexus-state";
 import { nexusDOMError } from "./errors.js";
-import { bind, createTrackedSelector } from "./live.js";
+import { runDisposal, throwAfterDisposal } from "./disposal.js";
+import {
+  bind,
+  createTrackedSelector,
+  RENDER_SUBSCRIBE,
+  subscribeForRender,
+  type RenderSubscription,
+} from "./live.js";
 import { LIVE_VALUE, type LiveValue } from "./types.js";
 import { createListHelpers, type ListHelpers } from "./list.js";
 import { captureOwnerId } from "./owner.js";
+import { trackSelector } from "./tracking.js";
 import type {
-  BoundState,
   NexusSource,
   Renderable,
+  Select,
   StoreViewResolver,
   StoreSnapshot,
   StoreViewVNode,
@@ -23,6 +31,13 @@ import type {
 } from "./types.js";
 
 type RecordAny = Record<string, any>;
+type ReadonlyState<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends ReadonlyMap<infer Key, infer Value>
+    ? ReadonlyMap<ReadonlyState<Key>, ReadonlyState<Value>>
+    : T extends ReadonlySet<infer Item>
+      ? ReadonlySet<ReadonlyState<Item>>
+      : { readonly [K in keyof T]: ReadonlyState<T[K]> };
 
 /**---
  * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
@@ -53,8 +68,8 @@ declare const STORE_TYPES: unique symbol;
  */
 export interface StoreActsContext<
   S extends RecordAny,
-  R extends RecordAny,
-  D extends readonly AnyStore[],
+  R extends RecordAny = EmptyRecord,
+  D extends readonly AnyStore[] = readonly [],
 > {
   readonly get: Getter<S>;
   readonly set: Setter<S>;
@@ -62,6 +77,48 @@ export interface StoreActsContext<
   readonly refs: StoreRefs<R>;
   readonly list: ListHelpers<S>["list"];
   readonly dependencies: StoreDependencyScope<D>;
+}
+
+declare const ACTS_TYPES: unique symbol;
+type StoreActsPart<
+  S extends RecordAny,
+  A extends RecordAny,
+  R extends RecordAny,
+  D extends readonly AnyStore[],
+> = ((this: A, context: StoreActsContext<S, R, D>) => Partial<A>) & {
+  readonly [ACTS_TYPES]: A;
+};
+
+/**---
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ### ***createActs***:
+ * defines a typed action slice for a store.
+ * @description
+ * Action methods can call other actions through `this`. Include all actions
+ * declared by `A` across the slices. Each action name must be unique.
+ * @param create receives the same context as an inline `store({ acts })` factory.
+ * @returns a slice to pass in `acts: slice` or combine in `acts: [sliceA, sliceB]`.
+ * @example
+ * ```ts
+ * type State = { count: number };
+ * type Actions = { increment(): void };
+ * const counterActs = createActs<State, Actions>(({ get, set }) => ({
+ *   increment() {
+ *     set({ count: get("count") + 1 });
+ *   },
+ * }));
+ * const counter = store({ state: { count: 0 }, acts: [counterActs] });
+ * ```
+ */
+export function createActs<
+  S extends RecordAny,
+  A extends RecordAny,
+  R extends RecordAny = EmptyRecord,
+  const D extends readonly AnyStore[] = readonly [],
+>(
+  create: (this: A, context: StoreActsContext<S, R, D>) => Partial<A> & ThisType<A>
+): StoreActsPart<S, A, R, D> {
+  return create as StoreActsPart<S, A, R, D>;
 }
 
 /**---
@@ -79,8 +136,9 @@ export interface StoreOptions<
   state: S;
   /** Initial values for mutable, non-reactive `{ current }` cells. */
   refs?: R;
-  /** Creates named commands with access to state and declared dependencies. */
-  acts?: (context: StoreActsContext<S, R, D>) => A;
+  /** Inline action factory, one `createActs` slice, or an array of slices. */
+  acts?: ((context: StoreActsContext<S, R, D>) => A) |
+    StoreActsPart<S, A, R, D> | readonly StoreActsPart<S, A, R, D>[];
   /** Prepares the first client render and may return app-scoped cleanup. */
   setup?: (
     context: StoreSetupContext<S, A, R, D>
@@ -142,6 +200,38 @@ export function store<
   A extends RecordAny = EmptyRecord,
   const D extends readonly AnyStore[] = readonly [],
 >(
+  options: Omit<StoreOptions<S, A, R, D>, "acts"> & {
+    acts: StoreActsPart<S, A, R, D> | readonly StoreActsPart<S, A, R, D>[];
+  },
+  dependencies?: D & ValidDependencies<D>
+): StoreDefinition<S, A, R, D>;
+/** Declares a lazy store with optional inline actions. */
+export function store<
+  S extends RecordAny,
+  R extends RecordAny = EmptyRecord,
+  A extends RecordAny = EmptyRecord,
+  const D extends readonly AnyStore[] = readonly [],
+>(
+  options: Omit<StoreOptions<S, A, R, D>, "acts"> & {
+    acts?: (context: StoreActsContext<S, R, D>) => A;
+  },
+  dependencies?: D & ValidDependencies<D>
+): StoreDefinition<S, A, R, D>;
+export function store<
+  S extends RecordAny,
+  R extends RecordAny = EmptyRecord,
+  A extends RecordAny = EmptyRecord,
+  const D extends readonly AnyStore[] = readonly [],
+>(
+  options: StoreOptions<S, A, R, D>,
+  dependencies?: D & ValidDependencies<D>
+): StoreDefinition<S, A, R, D>;
+export function store<
+  S extends RecordAny,
+  R extends RecordAny,
+  A extends RecordAny,
+  const D extends readonly AnyStore[],
+>(
   options: StoreOptions<S, A, R, D>,
   dependencies: D & ValidDependencies<D> = [] as unknown as D &
     ValidDependencies<D>
@@ -198,17 +288,21 @@ export type DependencyRefs<D extends readonly AnyStore[]> = EnsureRecord<
  * ```
  */
 export interface WritableLiveValue<T, C = unknown> extends LiveValue<T, C> {
+  /**
+   * Writes a value or applies an updater to the current value.
+   * Return function values from an updater, as in `set(() => callback)`.
+   */
   set(value: T | ((current: T) => T), context?: SetContext): void;
 }
 
 /**---
  * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
  * ### ***WritableBoundState***:
- * exposes writable fields and read-only derived selectors for a store.
+ * exposes writable bindings for store fields.
  */
 export type WritableBoundState<S extends RecordAny, C = unknown> = {
   readonly [K in keyof S]: WritableLiveValue<S[K], C>;
-} & Pick<BoundState<S, C>, "$select">;
+};
 
 type Conflicts<
   D extends readonly AnyStore[],
@@ -263,10 +357,12 @@ type ValidDependencies<D extends readonly AnyStore[]> =
 export interface ViewScope<D extends readonly AnyStore[]> {
   /** A stable DOM ID for this component instance, generated on first access. */
   readonly id: string;
-  /** Plain values whose top-level reads determine when the view reruns. */
-  readonly state: Readonly<DependencyState<D>>;
+  /** Readonly store values. Render reads track top-level fields. Later reads get the current value. */
+  readonly state: ReadonlyState<DependencyState<D>>;
   /** Writable live values for direct DOM bindings and small local writes. */
   readonly $: WritableBoundState<DependencyState<D>, UpdateContext>;
+  /** Derives a live binding from the fields read by the callback. */
+  readonly select: Select<ReadonlyState<DependencyState<D>>, UpdateContext>;
   /** Named commands from the declared stores. */
   readonly acts: DependencyActs<D>;
   /** Shared, non-reactive runtime cells from the declared stores. */
@@ -281,6 +377,7 @@ export interface ViewScope<D extends readonly AnyStore[]> {
 export interface StoreDependencyScope<D extends readonly AnyStore[]> {
   readonly get: Getter<DependencyState<D>>;
   readonly $: WritableBoundState<DependencyState<D>, UpdateContext>;
+  readonly select: Select<ReadonlyState<DependencyState<D>>, UpdateContext>;
   readonly acts: DependencyActs<D>;
   readonly refs: StoreRefs<DependencyRefs<D>>;
 }
@@ -298,6 +395,7 @@ export interface StoreSetupContext<
 > {
   readonly nexus: Nexus<S, A>;
   readonly $: WritableBoundState<S, UpdateContext>;
+  readonly select: Select<ReadonlyState<S>, UpdateContext>;
   readonly acts: A;
   readonly refs: StoreRefs<R>;
   readonly dependencies: StoreDependencyScope<D>;
@@ -367,9 +465,9 @@ export function component<Input extends object>(
 }
 
 type StoreRegistry = Record<string, AnyStore>;
-type ValidNamespaceNames<R> = Record<Extract<keyof R, "$select" | "">, never>;
+type ValidNamespaceNames<R> = Record<Extract<keyof R, "">, never>;
 type WorkspaceState<R extends StoreRegistry> = {
-  readonly [K in keyof R]: Readonly<StoreState<R[K]>>;
+  readonly [K in keyof R]: ReadonlyState<StoreState<R[K]>>;
 };
 
 /**---
@@ -380,10 +478,13 @@ type WorkspaceState<R extends StoreRegistry> = {
 export type WorkspaceScope<R extends StoreRegistry> = {
   /** A stable DOM ID for this component instance, generated on first access. */
   readonly id: string;
+  /** Readonly store values. Render reads track namespaces. Later reads get the current value. */
   readonly state: WorkspaceState<R>;
   readonly $: {
     readonly [K in keyof R]: WritableBoundState<StoreState<R[K]>, UpdateContext>;
-  } & Pick<BoundState<WorkspaceState<R>, UpdateContext>, "$select">;
+  };
+  /** Tracks the fields read by the callback, including across named stores. */
+  readonly select: Select<WorkspaceState<R>, UpdateContext>;
   readonly acts: { readonly [K in keyof R]: StoreActs<R[K]> };
   readonly refs: { readonly [K in keyof R]: StoreRefs<StoreRefValues<R[K]>> };
 };
@@ -440,7 +541,7 @@ function extendRegistry(registry: Map<string, AnyStore[]>, stores: StoreRegistry
     throw nexusDOMError("STORE_DEPENDENCY_CONFLICT", "Use an object with named store dependencies.");
   }
   for (const [name, store] of Object.entries(stores)) {
-    if (name === "$select" || name === "") {
+    if (name === "") {
       throw nexusDOMError("STORE_DEPENDENCY_CONFLICT", `Store namespace "${name}" is reserved.`);
     }
     if (registry.has(name)) {
@@ -459,7 +560,9 @@ interface ResolvedStore {
 
 interface ResolvedScope {
   source: NexusSource<RecordAny, UpdateContext>;
+  readField(property: string | symbol): unknown;
   $: WritableBoundState<RecordAny, UpdateContext>;
+  select: Select<RecordAny, UpdateContext>;
   acts: RecordAny;
   refs: StoreRefs<RecordAny>;
   mount?: () => void;
@@ -475,10 +578,12 @@ const createWritableBinding = (
   ownerForKey: (key: string) => ResolvedStore | undefined
 ): WritableBoundState<RecordAny, UpdateContext> => {
   const readonly = bind(source);
-  const cache = new Map<PropertyKey, WritableLiveValue<unknown, UpdateContext>>();
+  const cache = new Map<
+    PropertyKey,
+    WritableLiveValue<unknown, UpdateContext> & RenderSubscription<unknown, UpdateContext>
+  >();
   return new Proxy(Object.create(null), {
     get(_target, property) {
-      if (property === "$select") return readonly.$select;
       if (typeof property !== "string") return undefined;
       let value = cache.get(property);
       if (value) return value;
@@ -489,6 +594,7 @@ const createWritableBinding = (
         [LIVE_VALUE]: true,
         get: () => base.get(),
         subscribe: (listener) => base.subscribe(listener),
+        [RENDER_SUBSCRIBE]: (listener, onError) => subscribeForRender(base, listener, onError),
         map: (project, isEqual) => base.map(project, isEqual),
         if: (truthy, fallback) => base.if(truthy, fallback),
         branch: (project, options) => base.branch(project, options),
@@ -551,6 +657,7 @@ export function createStoreViewRegistry(
           return key === undefined ? state : state[key];
         }) as Getter<RecordAny>,
         $: dependencyScope.$,
+        select: dependencyScope.select,
         acts: dependencyScope.acts,
         refs: dependencyScope.refs,
       };
@@ -576,21 +683,41 @@ export function createStoreViewRegistry(
         restoreIndex++;
         consumedSnapshot = true;
       }
+      const factories = typeof options.acts === "function" ? [options.acts] : options.acts;
+      const actionNames = factories && factories.length > 1 ? new Map<string, number>() : undefined;
+      let listHelpers: ListHelpers<RecordAny> | undefined;
       let nexus: Nexus<RecordAny, RecordAny>;
-      nexus = options.acts
+      nexus = factories
         ? (createNexus({
             state: initialState,
-            acts: (get, set) => {
-              const helpers = createListHelpers(get, set);
-              return options.acts!({
+            acts: factories.map((factory, index) => function (
+              this: RecordAny,
+              get: Getter<RecordAny>,
+              set: Setter<RecordAny>
+            ) {
+              listHelpers ??= createListHelpers(get, set);
+              const actions = factory.call(this, {
                 get,
                 set,
                 reset: (...keys) => nexus.reset(...(keys as string[])),
                 refs,
-                list: helpers.list,
+                list: listHelpers.list,
                 dependencies,
               });
-            },
+              if (actionNames && actions) {
+                for (const name of Object.keys(actions)) {
+                  const previous = actionNames.get(name);
+                  if (previous !== undefined) {
+                    throw nexusDOMError(
+                      "DUPLICATE_ACTION",
+                      `Action "${name}" appears in slices ${previous + 1} and ${index + 1}. Give each action in store({ acts }) a unique name.`
+                    );
+                  }
+                  actionNames.set(name, index);
+                }
+              }
+              return actions;
+            }),
           }) as Nexus<RecordAny, RecordAny>)
         : (createNexus({ state: initialState }) as Nexus<RecordAny, RecordAny>);
       const resolved: ResolvedStore = {
@@ -607,12 +734,16 @@ export function createStoreViewRegistry(
           return () => ownCleanups.delete(cleanup);
         };
         const disposeSetup = () => {
-          for (const cleanup of Array.from(ownCleanups).reverse()) cleanup();
-          ownCleanups.clear();
+          runDisposal((attempt) => {
+            for (const cleanup of Array.from(ownCleanups).reverse()) attempt(cleanup);
+            ownCleanups.clear();
+          });
         };
         const context = () => ({
           nexus,
           $: createWritableBinding(nexus, () => resolved),
+          select: <T>(project: (state: RecordAny) => T, isEqual?: (left: T, right: T) => boolean) =>
+            createTrackedSelector(nexus, project, isEqual),
           acts: nexus.acts,
           refs,
           dependencies,
@@ -623,10 +754,9 @@ export function createStoreViewRegistry(
           if (setupCleanup) ownCleanups.add(setupCleanup);
           cleanups.push(disposeSetup);
         } catch (error) {
-          disposeSetup();
           stores.delete(definition);
           if (storeOrder.at(-1) === resolved) storeOrder.pop();
-          throw error;
+          throwAfterDisposal(error, disposeSetup);
         }
         let mount = options.mount;
         if (mount || dependencyScope.mount) {
@@ -639,8 +769,10 @@ export function createStoreViewRegistry(
             if (!connect) return;
             const mountCleanups = new Set<() => void>();
             const disposeMount = () => {
-              for (const stop of Array.from(mountCleanups).reverse()) stop();
-              mountCleanups.clear();
+              runDisposal((attempt) => {
+                for (const stop of Array.from(mountCleanups).reverse()) attempt(stop);
+                mountCleanups.clear();
+              });
             };
             try {
               const cleanup = connect({
@@ -652,8 +784,7 @@ export function createStoreViewRegistry(
               });
               if (cleanup) mountCleanups.add(cleanup);
             } catch (error) {
-              disposeMount();
-              throw error;
+              throwAfterDisposal(error, disposeMount);
             }
             if (disposed) disposeMount();
             else ownCleanups.add(disposeMount);
@@ -741,7 +872,11 @@ export function createStoreViewRegistry(
     const mounts = resolved.flatMap((item) => item.mount ? [item.mount] : []);
     const scope: ResolvedScope = {
       source,
+      readField(property) {
+        return typeof property === "string" ? stateOwners.get(property)?.nexus.get(property) : undefined;
+      },
       $: createWritableBinding(source, (key) => stateOwners.get(key)),
+      select: (project, isEqual) => createTrackedSelector(source, project, isEqual),
       acts,
       refs,
     };
@@ -783,9 +918,13 @@ export function createStoreViewRegistry(
           return Reflect.getOwnPropertyDescriptor(_target, name);
         },
       });
-    const snapshot = (readState: (name: string) => RecordAny = (name) => read(name).source.get()) => {
+    const snapshot = (
+      readState: (name: string) => RecordAny = (name) => read(name).source.get(),
+      isRendering?: () => boolean
+    ) => {
       let values: Map<string, RecordAny> | undefined;
       return namespace((name) => {
+        if (isRendering && !isRendering()) return read(name).source.get();
         let value = values?.get(name);
         if (!value) {
           value = readState(name);
@@ -795,12 +934,16 @@ export function createStoreViewRegistry(
       });
     };
     const track = <R>(select: (state: RecordAny) => R) => {
-      const used = new Set<string>();
-      const value = select(snapshot((name) => {
-        used.add(name);
-        return read(name).source.get();
-      }));
-      return { value, dependencies: [...used] };
+      let used: Set<string> | undefined = new Set();
+      try {
+        const value = select(snapshot((name) => {
+          used?.add(name);
+          return read(name).source.get();
+        }, () => used !== undefined));
+        return { value, dependencies: [...used] };
+      } finally {
+        used = undefined;
+      }
     };
     const source: NexusSource<RecordAny, UpdateContext> = {
       get: () => snapshot(),
@@ -862,11 +1005,9 @@ export function createStoreViewRegistry(
         return () => stop.forEach((unsubscribe) => unsubscribe());
       },
     };
-    const $ = namespace((name) => read(name).$, {
-      __proto__: null,
-      $select: <R>(select: (state: RecordAny) => R, isEqual?: (left: R, right: R) => boolean) =>
-        createTrackedSelector(fieldSource, select, () => trackFields(select), isEqual),
-    });
+    const $ = namespace((name) => read(name).$);
+    const select: Select<RecordAny, UpdateContext> = (project, isEqual) =>
+      createTrackedSelector(fieldSource, project, isEqual, () => trackFields(project));
     const acts = namespace((name) => read(name).acts);
     const refs = namespace((name) => read(name).refs);
     const project = (state: RecordAny) =>
@@ -877,6 +1018,7 @@ export function createStoreViewRegistry(
           },
           state,
           $,
+          select,
           acts,
           refs,
         },
@@ -923,34 +1065,37 @@ export function createStoreViewRegistry(
     resolve(vnode): TrackedViewVNode {
       if (vnode.registry) return resolveWorkspace(vnode, vnode.registry);
       const scope = resolveScope(vnode.dependencies);
+      const project = (state: RecordAny) =>
+        vnode.render(
+          {
+            get id() {
+              return vnode.getId();
+            },
+            state,
+            $: scope.$,
+            select: scope.select,
+            acts: scope.acts,
+            refs: scope.refs,
+          },
+          vnode.input
+        );
       return {
         kind: "tracked-view",
         source: scope.source,
         ...(scope.mount ? { mountStores: scope.mount } : {}),
-        project: (state) =>
-          vnode.render(
-            {
-              get id() {
-                return vnode.getId();
-              },
-              state,
-              $: scope.$,
-              acts: scope.acts,
-              refs: scope.refs,
-            },
-            vnode.input
-          ),
+        project,
+        track: () => trackSelector(scope.source.get(), project, scope.readField),
       };
     },
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (let index = cleanups.length - 1; index >= 0; index--) {
-        cleanups[index]?.();
-      }
-      cleanups.length = 0;
-      stores.clear();
-      storeOrder.length = 0;
+      runDisposal((attempt) => {
+        for (let index = cleanups.length - 1; index >= 0; index--) attempt(cleanups[index]!);
+        cleanups.length = 0;
+        stores.clear();
+        storeOrder.length = 0;
+      });
     },
   };
 }

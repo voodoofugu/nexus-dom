@@ -6,7 +6,7 @@ import "./style.css";
 const { App, onCommit } = createWorkspace();
 const app = createApp();
 const host = document.querySelector("#app")!;
-const options = { idPrefix: "issue-triage", onCommit };
+const options = { onCommit };
 
 if (host.hasAttribute("data-ssr")) app.hydrate(<App />, host, options);
 else app.render(<App />, host, options);

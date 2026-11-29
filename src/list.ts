@@ -30,7 +30,6 @@ export type ListOperation =
   | { id: number; key: PropertyKey; type: "move"; from: number; to: number }
   | { id: number; key: PropertyKey; type: "replace"; index: number }
   | { id: number; key: PropertyKey; type: "reorder" }
-  | { id: number; key: PropertyKey; type: "set" }
   | {
       id: number;
       key: PropertyKey;
@@ -49,7 +48,10 @@ type ListOperationWithoutId = ListOperation extends infer Operation
  * ### ***ListController***:
  * updates a Nexus array and records the operation for keyed rendering.
  * @description
- * `batch()` groups synchronous operations into one store notification.
+ * Call these methods to write a new array to the store. A direct live
+ * binding can use the recorded operation to update its existing rows.
+ * `batch()` takes a synchronous callback and commits one array update.
+ * Its second argument reads the pending array.
  * @example
  * ```ts
  * list("tasks").batch((tasks) => {
@@ -65,8 +67,9 @@ export interface ListController<Item> {
   move(from: number, to: number): void;
   replace(index: number, item: Item): void;
   reverse(): void;
-  set(items: readonly Item[]): void;
-  batch(run: (list: ListController<Item>) => void): void;
+  batch<Run extends (list: ListController<Item>, getItems: () => readonly Item[]) => void>(
+    run: Run & (ReturnType<Run> extends void ? unknown : never)
+  ): void;
 }
 
 /**---
@@ -84,16 +87,23 @@ const contextFor = (operation: ListOperation): UpdateContext => ({
 });
 
 let nextOperationId = 1;
-const trustedOperations = new WeakSet<object>();
 const operationPayloads = new WeakMap<object, unknown>();
+const arrayRevisions = new WeakMap<readonly unknown[], number>();
+const operationRanges = new WeakMap<ListOperation, { before: number; after: number }>();
+let nextArrayRevision = 1;
 const noPayload = Symbol("nexus-dom.no-list-payload");
+
+function arrayRevision(items: readonly unknown[]) {
+  let revision = arrayRevisions.get(items);
+  if (revision === undefined) arrayRevisions.set(items, (revision = nextArrayRevision++));
+  return revision;
+}
 
 function createOperation<T extends ListOperationWithoutId>(
   operation: T,
   payload: unknown = noPayload
 ): ListOperation {
   const created = { ...operation, id: nextOperationId++ } as ListOperation;
-  trustedOperations.add(created);
   if (payload !== noPayload) operationPayloads.set(created, payload);
   return created;
 }
@@ -103,7 +113,9 @@ function assertIndex(index: number, length: number, allowEnd = false) {
   if (!Number.isInteger(index) || index < 0 || index > maximum) {
     throw nexusDOMError(
       "INVALID_LIST_INDEX",
-      `List index ${index} is outside 0..${Math.max(maximum, 0)}.`
+      maximum < 0
+        ? `List index ${index} is invalid. The list is empty.`
+        : `List index ${index} is outside 0..${maximum}.`
     );
   }
 }
@@ -125,25 +137,45 @@ export function createListHelpers<S extends RecordAny>(
             operations: ListOperation[];
           }
         | undefined;
-      const read = () =>
-        transaction?.items ?? (get(key) as readonly ArrayItem<S[K]>[]);
+      const read = (): readonly ArrayItem<S[K]>[] => {
+        const items = transaction?.items ?? get(key);
+        if (!Array.isArray(items)) {
+          throw nexusDOMError(
+            "INVALID_LIST_FIELD",
+            `The state field "${String(key)}" must be an array to use list().`
+          );
+        }
+        return items;
+      };
       const write = (
-        items: readonly ArrayItem<S[K]>[],
+        before: readonly ArrayItem<S[K]>[],
+        items: ArrayItem<S[K]>[],
         operation: ListOperation
       ) => {
         if (transaction) {
-          transaction.items = [...items];
+          transaction.items = items;
           transaction.operations.push(operation);
           return;
         }
-        set({ [key]: items } as Partial<S>, contextFor(operation));
+        commit(before, items, operation);
+      };
+      const commit = (
+        before: readonly ArrayItem<S[K]>[],
+        after: ArrayItem<S[K]>[],
+        operation: ListOperation
+      ) => {
+        operationRanges.set(operation, {
+          before: arrayRevision(before),
+          after: arrayRevision(after),
+        });
+        set({ [key]: after } as Partial<S>, contextFor(operation));
       };
 
       const controller: ListController<ArrayItem<S[K]>> = {
         append(...items) {
           if (items.length === 0) return;
           const current = read();
-          write([...current, ...items], createOperation({
+          write(current, [...current, ...items], createOperation({
             key,
             type: "insert",
             index: current.length,
@@ -154,7 +186,7 @@ export function createListHelpers<S extends RecordAny>(
           if (items.length === 0) return;
           const current = read();
           assertIndex(index, current.length, true);
-          write([...current.slice(0, index), ...items, ...current.slice(index)], createOperation({
+          write(current, [...current.slice(0, index), ...items, ...current.slice(index)], createOperation({
             key,
             type: "insert",
             index,
@@ -174,7 +206,7 @@ export function createListHelpers<S extends RecordAny>(
               `Cannot remove ${count} item(s) from index ${index} in a list of ${current.length}.`
             );
           }
-          write([...current.slice(0, index), ...current.slice(index + count)], createOperation({
+          write(current, [...current.slice(0, index), ...current.slice(index + count)], createOperation({
             key,
             type: "remove",
             index,
@@ -182,51 +214,54 @@ export function createListHelpers<S extends RecordAny>(
           }));
         },
         move(from, to) {
-          const current = [...read()];
-          assertIndex(from, current.length);
-          assertIndex(to, current.length);
+          const before = read();
+          assertIndex(from, before.length);
+          assertIndex(to, before.length);
           if (from === to) return;
+          const current = [...before];
           const [item] = current.splice(from, 1);
           current.splice(to, 0, item!);
-          write(current, createOperation({ key, type: "move", from, to }));
+          write(before, current, createOperation({ key, type: "move", from, to }));
         },
         replace(index, item) {
-          const current = [...read()];
-          assertIndex(index, current.length);
+          const before = read();
+          assertIndex(index, before.length);
+          const current = [...before];
           current[index] = item;
-          write(current, createOperation({ key, type: "replace", index }, item));
+          write(before, current, createOperation({ key, type: "replace", index }, item));
         },
         reverse() {
           const current = read();
           if (current.length < 2) return;
-          write([...current].reverse(), createOperation({ key, type: "reorder" }));
-        },
-        set(items) {
-          write([...items], createOperation({ key, type: "set" }));
+          write(current, [...current].reverse(), createOperation({ key, type: "reorder" }));
         },
         batch(run) {
           if (transaction) {
-            run(controller);
+            run(controller, read);
             return;
           }
 
-          transaction = { items: [...read()], operations: [] };
+          const before = read();
+          const completed = { items: [...before], operations: [] as ListOperation[] };
+          transaction = completed;
           try {
-            run(controller);
-            const completed = transaction;
-            if (completed.operations.length === 0) return;
-            const operation = createOperation({
-              key,
-              type: "batch",
-              operations: completed.operations,
-            });
-            set(
-              { [key]: completed.items } as Partial<S>,
-              contextFor(operation)
-            );
+            run(controller, read);
           } finally {
             transaction = undefined;
           }
+          if (completed.operations.length === 0) return;
+          if (read() !== before) {
+            throw nexusDOMError(
+              "LIST_BATCH_CONFLICT",
+              `The "${String(key)}" array changed during list.batch(). Update it using the batch commands, or call set() outside the batch.`
+            );
+          }
+          const operation = createOperation({
+            key,
+            type: "batch",
+            operations: completed.operations,
+          });
+          commit(before, completed.items, operation);
         },
       };
 
@@ -238,7 +273,9 @@ export function createListHelpers<S extends RecordAny>(
 
 export function readListOperation(
   context: unknown,
-  stateKey: PropertyKey | undefined
+  stateKey: PropertyKey | undefined,
+  before: readonly unknown[],
+  after: readonly unknown[]
 ): ListOperation | undefined {
   if (stateKey === undefined || !context || typeof context !== "object") return;
   const meta = (context as { meta?: unknown }).meta;
@@ -247,9 +284,13 @@ export function readListOperation(
   if (!nexusDOM || typeof nexusDOM !== "object") return;
   const operation = (nexusDOM as { list?: unknown }).list;
   if (!operation || typeof operation !== "object") return;
-  return trustedOperations.has(operation) &&
-    (operation as ListOperation).key === stateKey
-    ? (operation as ListOperation)
+  const candidate = operation as ListOperation;
+  const range = operationRanges.get(candidate);
+  return range &&
+    candidate.key === stateKey &&
+    range.before === arrayRevisions.get(before) &&
+    range.after === arrayRevisions.get(after)
+    ? candidate
     : undefined;
 }
 

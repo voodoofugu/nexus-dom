@@ -5,30 +5,35 @@ export interface Tracked<R, S extends object> {
 
 export function trackSelector<S extends object, R>(
   state: S,
-  selector: (state: S) => R
+  selector: (state: S) => R,
+  readCurrent?: (property: string | symbol) => unknown
 ): Tracked<R, S> {
-  const keys = new Set<keyof S>();
+  let keys: Set<keyof S> | undefined = new Set();
   let all = false;
 
   const proxy = new Proxy(state, {
     get(target, property, receiver) {
-      if (property in target) keys.add(property as keyof S);
+      if (keys && property in target) keys.add(property as keyof S);
+      // Component handlers keep this proxy after dependency collection ends.
+      if (!keys && readCurrent && Object.hasOwn(target, property)) return readCurrent(property);
       return Reflect.get(target, property, receiver);
     },
     has(target, property) {
-      if (property in target) keys.add(property as keyof S);
+      if (property in target) keys?.add(property as keyof S);
       return Reflect.has(target, property);
     },
     ownKeys(target) {
-      all = true;
+      if (keys) all = true;
       return Reflect.ownKeys(target);
     },
   });
 
-  return {
-    value: selector(proxy),
-    dependencies: all ? ["*"] : Array.from(keys),
-  };
+  try {
+    const value = selector(proxy);
+    return { value, dependencies: all ? ["*"] : Array.from(keys) };
+  } finally {
+    keys = undefined;
+  }
 }
 
 export function sameDependencies<S extends object>(

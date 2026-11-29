@@ -29,7 +29,7 @@ function resolveTarget(target: ParentNode | string): ParentNode {
  * Use `app.hydrate` when the server HTML carries lazy-store snapshots.
  * @param view the same initial JSX tree used on the server.
  * @param target container node or a selector in the current document.
- * @param options renderer options, including the server's `idPrefix`.
+ * @param options renderer options. Hydration reads the root ID prefix from the server HTML.
  * @returns a root with `dispose()` and `flush()`.
  */
 export function hydrate<C = unknown>(
@@ -38,18 +38,21 @@ export function hydrate<C = unknown>(
   options: RendererOptions<C> = {},
   storeViews?: StoreViewResolver
 ): RenderRoot {
-  const renderer = createDOMRenderer(options, storeViews);
   const resolvedTarget = resolveTarget(target);
-  const snapshots = takeHydrationState(resolvedTarget);
-  if (snapshots) {
+  const payload = takeHydrationState(resolvedTarget, options.idPrefix);
+  if (payload?.stores.length) {
     if (!storeViews?.restore) {
       throw nexusDOMError(
         "HYDRATION_STATE_INVALID",
         "Lazy-store hydration state requires createApp().hydrate()."
       );
     }
-    storeViews.restore(snapshots);
+    storeViews.restore(payload.stores);
   }
+  const renderer = createDOMRenderer(
+    payload?.idPrefix === undefined ? options : { ...options, idPrefix: payload.idPrefix },
+    storeViews
+  );
   const root = renderer.hydrate(view, resolvedTarget);
 
   return {

@@ -18,7 +18,7 @@ it("opens only stores accessed by the component and adds local namespaces", () =
     </p>
   ), { draft });
   const Plain = workspaceComponent(({ state }) => <p>{Object.keys(state).length}</p>);
-  expect(renderToString(<Plain />, { hydration: true })).toBe("<p>3</p>");
+  expect(renderToString(<Plain />)).toBe("<p>3</p>");
   const app = createApp();
   const host = document.createElement("div");
   app.render(<Title issueId={1} />, host);
@@ -93,14 +93,14 @@ it("tracks conditional namespaces in a cross-store live selector", () => {
   const project = vi.fn();
   const commits = vi.fn();
   let rename = (_title: string) => {};
-  let select = () => {};
-  const Panel = workspaceComponent(({ $ }) => {
-    const title = $.$select((state) => {
+  let setSelected = () => {};
+  const Panel = workspaceComponent(({ $, select }) => {
+    const title = select((state) => {
       project();
       return state.filters.show ? state.details.title : "Hidden";
     });
     rename = (title) => $.details.title.set(title, "rename");
-    select = () => $.details.selected.set(true);
+    setSelected = () => $.details.selected.set(true);
     return <><p>{title}</p><button onClick={() => $.filters.show.set((show) => !show)}>Toggle</button></>;
   });
   const host = document.createElement("div");
@@ -113,7 +113,7 @@ it("tracks conditional namespaces in a cross-store live selector", () => {
   expect(host.querySelector("p")?.textContent).toBe("Details");
   expect(openDetails).toHaveBeenCalledOnce();
   project.mockClear();
-  select();
+  setSelected();
   root.flush();
   expect(project).not.toHaveBeenCalled();
   rename("Edited");
@@ -140,10 +140,10 @@ it("keeps whole-store subscriptions for bare and enumerated selector reads", () 
   const model = store({ state: { count: 0 } });
   const scope = componentScope({ model });
   const enumerated = vi.fn();
-  const Panel = scope(({ $ }) => (
+  const Panel = scope(({ $, select }) => (
     <>
-      <p>{$.$select(({ model }) => model).map(({ count }) => count)}</p>
-      <output>{$.$select(({ model }) => {
+      <p>{select(({ model }) => model).map(({ count }) => count)}</p>
+      <output>{select(({ model }) => {
         enumerated();
         return Object.entries(model).map(([key, value]) => `${key}=${value}`).join();
       })}</output>
@@ -199,8 +199,8 @@ it("shares stores between direct and scoped dependency maps", () => {
 
 it("rejects reserved keys in direct dependency maps", () => {
   const title = store({ state: { text: "Title" } });
-  // @ts-expect-error $select is reserved for the cross-store selector.
-  expect(() => component(() => null, { $select: title })).toThrowError(
+  // @ts-expect-error Empty namespaces are reserved.
+  expect(() => component(() => null, { "": title })).toThrowError(
     expect.objectContaining({ code: "STORE_DEPENDENCY_CONFLICT" })
   );
 });

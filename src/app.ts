@@ -1,4 +1,5 @@
 import type { UpdateContext } from "nexus-state";
+import { runDisposal, throwAfterDisposal } from "./disposal.js";
 import { nexusDOMError } from "./errors.js";
 import { hydrate as hydrateView, render as renderView } from "./render.js";
 import { createStoreViewRegistry } from "./store-view.js";
@@ -11,6 +12,7 @@ import type { Renderable, RendererOptions, RenderRoot } from "./types.js";
  * @description
  * `render` and `hydrate` return disposable root handles. `dispose()`
  * releases every root and calls the application's registered cleanups.
+ * Each call to `render` appends a new root to its target.
  * @example
  * ```tsx
  * const root = app.render(<App />, "#app");
@@ -19,13 +21,17 @@ import type { Renderable, RendererOptions, RenderRoot } from "./types.js";
  * ```
  */
 export interface NexusDOMApp {
+  /** Registers app-scoped cleanup and returns a function that unregisters it. */
   onCleanup(cleanup: () => void): () => void;
+  /** Releases every root and store resource owned by this app. */
   dispose(): void;
+  /** Appends a root to the target and returns its handle. */
   render(
     view: Renderable,
     target: ParentNode | string,
     options?: RendererOptions<UpdateContext>
   ): RenderRoot;
+  /** Attaches a client root to server HTML rendered with hydration enabled. */
   hydrate(
     view: Renderable,
     target: ParentNode | string,
@@ -89,11 +95,13 @@ export function createApp(
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const root of Array.from(roots)) root.dispose();
-      roots.clear();
-      for (const cleanup of Array.from(cleanups).reverse()) cleanup();
-      cleanups.clear();
-      storeViews.dispose();
+      runDisposal((attempt) => {
+        for (const root of Array.from(roots)) attempt(root.dispose);
+        roots.clear();
+        for (const cleanup of Array.from(cleanups).reverse()) attempt(cleanup);
+        cleanups.clear();
+        attempt(storeViews.dispose);
+      });
     },
     render(view, target, rendererOptions) {
       if (disposed) {
@@ -145,8 +153,7 @@ export function createApp(
     try {
       app.render(view, target);
     } catch (error) {
-      app.dispose();
-      throw error;
+      throwAfterDisposal(error, app.dispose);
     }
   }
 

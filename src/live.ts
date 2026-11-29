@@ -7,6 +7,7 @@ import {
   type EqualityFn,
   type LiveListener,
   type LiveItem,
+  type LiveRowContext,
   type LiveValue,
   type KeyedVNode,
   type NexusSource,
@@ -17,6 +18,67 @@ import { sameDependencies, trackSelector } from "./tracking.js";
 const sameValue: EqualityFn<unknown> = Object.is;
 const bindingCache = new WeakMap<object, object>();
 const sourceKeys = new WeakMap<object, PropertyKey>();
+const selectorSources = new WeakMap<object, object>();
+
+export function sameListSource(previous: KeyedVNode["source"], next: KeyedVNode["source"]) {
+  if (previous === next) return true;
+  const source = selectorSources.get(previous);
+  return source !== undefined && source === selectorSources.get(next);
+}
+
+export const RENDER_SUBSCRIBE = Symbol("nexus-dom.render-subscribe");
+type LiveError<C> = (error: unknown, context?: C) => void;
+export type RenderSubscription<T, C> = {
+  [RENDER_SUBSCRIBE]?: (listener: LiveListener<T, C>, onError?: LiveError<C>) => () => void;
+};
+
+export function supportsRenderErrors<T, C>(
+  source: LiveValue<T, C>
+): source is LiveValue<T, C> & RenderSubscription<T, C> {
+  return RENDER_SUBSCRIBE in source;
+}
+
+export function subscribeForRender<T, C>(
+  source: LiveValue<T, C> & RenderSubscription<T, C>,
+  listener: LiveListener<T, C>,
+  onError?: LiveError<C>
+) {
+  const subscribe = source[RENDER_SUBSCRIBE];
+  return typeof subscribe === "function"
+    ? subscribe.call(source, listener, onError)
+    : source.subscribe(listener);
+}
+
+function trackLiveUpdates<T, C, Input>(
+  current: T,
+  project: (input: Input) => T,
+  isEqual: EqualityFn<T>,
+  listener: LiveListener<T, C>,
+  onError?: LiveError<C>
+) {
+  let failed = false;
+  const fail = (error: unknown, context?: C) => {
+    if (!onError) throw error;
+    failed = true;
+    onError(error, context);
+  };
+  return {
+    fail,
+    update(input: Input, context?: C) {
+      let next: T;
+      try {
+        next = project(input);
+        if (!failed && isEqual(current, next)) return;
+      } catch (error) {
+        fail(error, context);
+        return;
+      }
+      failed = false;
+      current = next;
+      listener(next, context);
+    },
+  };
+}
 
 function conditionalLive<T, C>(
   source: LiveValue<T, C>,
@@ -40,13 +102,13 @@ class MappedLiveValue<T, U, C> implements LiveValue<U, C> {
   }
 
   subscribe(listener: LiveListener<U, C>) {
-    let current = this.project(this.source.get());
-    return this.source.subscribe((value, context) => {
-      const next = this.project(value);
-      if (this.isEqual(current, next)) return;
-      current = next;
-      listener(next, context);
-    });
+    return this[RENDER_SUBSCRIBE](listener);
+  }
+
+  [RENDER_SUBSCRIBE](listener: LiveListener<U, C>, onError?: LiveError<C>) {
+    const initial = this.project(this.source.get());
+    const { update, fail } = trackLiveUpdates(initial, this.project, this.isEqual, listener, onError);
+    return subscribeForRender(this.source, update, onError ? fail : undefined);
   }
 
   map<V>(
@@ -69,10 +131,9 @@ class MappedLiveValue<T, U, C> implements LiveValue<U, C> {
 
   each<Item>(
     this: LiveValue<readonly Item[], C>,
-    project: (item: LiveItem<Item, C>) => Renderable,
-    options?: { key: (item: Item) => PropertyKey }
+    project: (item: LiveItem<Item, C>, row: LiveRowContext) => Renderable,
   ): KeyedVNode {
-    return eachLive(this, project, options);
+    return eachLive(this, project);
   }
 }
 
@@ -151,10 +212,9 @@ class FieldLiveValue<T, C> implements LiveValue<unknown, C> {
 
   each<Item>(
     this: LiveValue<readonly Item[], C>,
-    project: (item: LiveItem<Item, C>) => Renderable,
-    options?: { key: (item: Item) => PropertyKey }
+    project: (item: LiveItem<Item, C>, row: LiveRowContext) => Renderable,
   ): KeyedVNode {
-    return eachLive(this, project, options);
+    return eachLive(this, project);
   }
 }
 
@@ -166,7 +226,6 @@ function mapLive<T, U, C>(
   return new MappedLiveValue(source, project, isEqual);
 }
 
-const MUTABLE_OWNER = Symbol("nexus-dom.mutable-owner");
 const MUTABLE_CURRENT = Symbol("nexus-dom.mutable-current");
 const MUTABLE_LISTENERS = Symbol("nexus-dom.mutable-listeners");
 const MUTABLE_FIELDS = Symbol("nexus-dom.mutable-fields");
@@ -187,18 +246,8 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
   private [MUTABLE_LISTENERS]: MutableListeners<T, C>;
   private [MUTABLE_FIELDS]: MutableFields<C>;
 
-  private [MUTABLE_OWNER]: Owner | string;
-
-  constructor(initial: T, owner: Owner) {
+  constructor(initial: T) {
     this[MUTABLE_CURRENT] = initial;
-    this[MUTABLE_OWNER] = owner;
-  }
-
-  get $id() {
-    const owner = this[MUTABLE_OWNER];
-    return typeof owner === "string"
-      ? owner
-      : (this[MUTABLE_OWNER] = owner.id());
   }
 
   get() {
@@ -247,10 +296,9 @@ class MutableLiveValue<T, C> implements LiveValue<T, C> {
 
   each<Item>(
     this: LiveValue<readonly Item[], C>,
-    project: (item: LiveItem<Item, C>) => Renderable,
-    options?: { key: (item: Item) => PropertyKey }
+    project: (item: LiveItem<Item, C>, row: LiveRowContext) => Renderable,
   ): KeyedVNode {
-    return eachLive(this, project, options);
+    return eachLive(this, project);
   }
 
   $field(property: PropertyKey): LiveValue<unknown, C> {
@@ -305,13 +353,29 @@ const mutableItemProxyHandler: ProxyHandler<
   MutableLiveValue<unknown, unknown>
 > = {
   get(target, property, receiver) {
+    if (property === RENDER_SUBSCRIBE) return undefined;
     if (property in target) return Reflect.get(target, property, receiver);
     return target.$field(property);
   },
 };
 
+class RowContext implements LiveRowContext {
+  #ownerOrId: Owner | string;
+
+  constructor(owner: Owner) {
+    this.#ownerOrId = owner;
+  }
+
+  get id() {
+    const ownerOrId = this.#ownerOrId;
+    return typeof ownerOrId === "string"
+      ? ownerOrId
+      : (this.#ownerOrId = ownerOrId.id());
+  }
+}
+
 export function createMutableLiveItem<T, C>(initial: T, owner: Owner) {
-  const mutable = new MutableLiveValue<T, C>(initial, owner);
+  const mutable = new MutableLiveValue<T, C>(initial);
 
   const item = new Proxy(
     mutable,
@@ -321,6 +385,7 @@ export function createMutableLiveItem<T, C>(initial: T, owner: Owner) {
   return {
     live: item,
     controller: mutable,
+    row: new RowContext(owner),
   };
 }
 
@@ -341,16 +406,14 @@ function branchLive<T, C>(
 
 function eachLive<Item, C>(
   source: LiveValue<readonly Item[], C>,
-  project: (item: LiveItem<Item, C>) => Renderable,
-  options?: { key: (item: Item) => PropertyKey }
+  project: (item: LiveItem<Item, C>, row: LiveRowContext) => Renderable,
 ): KeyedVNode {
   const stateKey = sourceKeys.get(source);
   return {
     kind: "keyed",
     source: source as LiveValue<readonly unknown[], unknown>,
     ...(stateKey === undefined ? {} : { stateKey }),
-    ...(options ? { key: options.key as (item: unknown) => PropertyKey } : {}),
-    project: project as (item: LiveItem<unknown, unknown>) => Renderable,
+    project: project as (item: LiveItem<unknown, unknown>, row: LiveRowContext) => Renderable,
   };
 }
 
@@ -361,18 +424,19 @@ function selectorLive<S extends object, R, C>(
   sourceKey?: PropertyKey,
   track = (state: S) => trackSelector(state, selector)
 ): LiveValue<R, C> {
-  const live: LiveValue<R, C> = {
+  const live: LiveValue<R, C> & RenderSubscription<R, C> = {
     [LIVE_VALUE]: true,
     get: () => selector(nexus.get()),
     subscribe(listener: LiveListener<R, C>) {
+      return live[RENDER_SUBSCRIBE]!(listener);
+    },
+    [RENDER_SUBSCRIBE](listener, onError) {
       const tracked = track(nexus.get());
-      let current = tracked.value;
       let dependencies = tracked.dependencies;
       let disposed = false;
       let unsubscribe = () => {};
 
-      const handle = (state: S, context?: C) => {
-        if (disposed) return;
+      const project = (state: S) => {
         const next = track(state);
 
         if (!sameDependencies(dependencies, next.dependencies)) {
@@ -382,9 +446,11 @@ function selectorLive<S extends object, R, C>(
           previousUnsubscribe();
         }
 
-        if (isEqual(current, next.value)) return;
-        current = next.value;
-        listener(next.value, context);
+        return next.value;
+      };
+      const { update } = trackLiveUpdates(tracked.value, project, isEqual, listener, onError);
+      const handle = (state: S, context?: C) => {
+        if (!disposed) update(state, context);
       };
 
       unsubscribe = nexus.subscribe(handle, dependencies);
@@ -409,10 +475,9 @@ function selectorLive<S extends object, R, C>(
     },
     each<Item>(
       this: LiveValue<readonly Item[], C>,
-      project: (item: LiveItem<Item, C>) => Renderable,
-      options?: { key: (item: Item) => PropertyKey }
+      project: (item: LiveItem<Item, C>, row: LiveRowContext) => Renderable,
     ) {
-      return eachLive(this, project, options);
+      return eachLive(this, project);
     },
   };
   if (sourceKey !== undefined) sourceKeys.set(live, sourceKey);
@@ -424,7 +489,7 @@ function selectorLive<S extends object, R, C>(
  * ### ***bind***:
  * creates stable live bindings for the fields of an existing Nexus store.
  * @param nexus store to read and subscribe to.
- * @returns the cached binding object with each field and `$select`.
+ * @returns the cached bindings for the fields.
  * @example
  * ```tsx
  * const $ = bind(nexus);
@@ -442,7 +507,7 @@ export function bind<
  * ### ***bind***:
  * creates stable live bindings from a compatible state source.
  * @param nexus source implementing `get` and `subscribe`.
- * @returns the cached binding object with each field and `$select`.
+ * @returns the cached bindings for the fields.
  */
 export function bind<S extends object, C = unknown>(
   nexus: NexusSource<S, C>
@@ -457,11 +522,6 @@ export function bind<S extends object, C = unknown>(
 
   const binding = new Proxy(Object.create(null) as BoundState<S, C>, {
     get(_target, property) {
-      if (property === "$select") {
-        return <R>(selector: (state: S) => R, isEqual?: EqualityFn<R>) =>
-          selectorLive(nexus, selector, isEqual);
-      }
-
       let value = cache.get(property);
       if (!value) {
         value = selectorLive(
@@ -498,8 +558,10 @@ export function isLiveValue(value: unknown): value is LiveValue<unknown, unknown
 export function createTrackedSelector<S extends object, R, C>(
   source: NexusSource<S, C>,
   selector: (state: S) => R,
-  track: (state: S) => ReturnType<typeof trackSelector<S, R>>,
-  isEqual?: EqualityFn<R>
+  isEqual?: EqualityFn<R>,
+  track?: (state: S) => ReturnType<typeof trackSelector<S, R>>
 ): LiveValue<R, C> {
-  return selectorLive(source, selector, isEqual, undefined, track);
+  const live = selectorLive(source, selector, isEqual, undefined, track);
+  selectorSources.set(live, source);
+  return live;
 }

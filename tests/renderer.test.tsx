@@ -1,5 +1,5 @@
 /** @jsxImportSource nexus-dom */
-import { bind } from "../src/live.js";
+import { bind, createTrackedSelector } from "../src/live.js";
 import { createDOMRenderer } from "../src/renderer.js";
 import { render } from "../src/render.js";
 import { createNexus } from "nexus-state";
@@ -7,6 +7,7 @@ import { createListHelpers } from "../src/list.js";
 import { Owner } from "../src/owner.js";
 import { describe, expect, it, vi } from "vitest";
 import {
+  createActs,
   createApp,
   ErrorBoundary,
   NexusDOMError,
@@ -668,30 +669,29 @@ describe("nexus-dom rendering model", () => {
 
   it("applies typed list operations without rescanning every key", () => {
     const app = createApp();
-    const items = [
-      { id: 1, label: "First" },
-      { id: 2, label: "Second" },
-      { id: 3, label: "Third" },
-    ];
+    let keyCalls = 0;
+    const task = (id: number, label: string) => ({
+      get id() {
+        keyCalls++;
+        return id;
+      },
+      label,
+    });
+    const items = [task(1, "First"), task(2, "Second"), task(3, "Third")];
     let tasks!: ListController<(typeof items)[number]>;
     const model = store({
       state: { items },
       acts: ({ list }) => ({ tasks: list("items") }),
-      setup({ acts }) {
+      setup({ acts, nexus }) {
         tasks = acts.tasks;
+        nexus.set({ items });
       },
     });
     const host = document.createElement("div");
     const commits: CommitEvent<{ source: string }>[] = [];
-    let keyCalls = 0;
     const List = component(({ $ }) => (
       <ul>
-        {$.items.each(
-          ($item) => <li data-id={$item.id}>{$item.label}</li>, { key: (item) => {
-            keyCalls++;
-            return item.id;
-          } }
-        )}
+        {$.items.each((item) => <li data-label={item.label}>{item.label}</li>)}
       </ul>
     ), [model]);
     const root = app.render(
@@ -702,7 +702,7 @@ describe("nexus-dom rendering model", () => {
         onCommit: (event) => commits.push(event),
       }
     );
-    const thirdNode = host.querySelector('[data-id="3"]');
+    const thirdNode = host.querySelector('[data-label="Third"]');
     keyCalls = 0;
 
     tasks.move(2, 0);
@@ -713,32 +713,427 @@ describe("nexus-dom rendering model", () => {
     expect(commits.at(-1)?.contexts.at(-1)?.source).toBe("list.move");
 
     keyCalls = 0;
-    tasks.append({ id: 4, label: "Fourth" });
+    tasks.append(task(4, "Fourth"));
     root.flush();
     expect(keyCalls).toBe(1);
-    expect(host.querySelector('[data-id="4"]')?.textContent).toBe("Fourth");
+    expect(host.querySelector('[data-label="Fourth"]')?.textContent).toBe("Fourth");
 
-    const firstNode = host.querySelector('[data-id="1"]');
+    const firstNode = host.querySelector('[data-label="First"]');
     keyCalls = 0;
     tasks.batch((items) => {
       items.move(3, 0);
-      items.replace(2, { id: 1, label: "First updated" });
+      items.replace(2, task(1, "First updated"));
       items.remove(3);
     });
     root.flush();
 
     expect(keyCalls).toBe(1);
-    expect(host.querySelector('[data-id="1"]')).toBe(firstNode);
+    expect(host.querySelector('[data-label="First updated"]')).toBe(firstNode);
     expect(firstNode?.textContent).toBe("First updated");
     expect(
-      Array.from(host.querySelectorAll("li"), (item) => item.dataset.id)
-    ).toEqual(["4", "3", "1"]);
+      Array.from(host.querySelectorAll("li"), (item) => item.dataset.label)
+    ).toEqual(["Fourth", "Third", "First updated"]);
     const batchContext = commits.at(-1)?.contexts.at(-1) as
       | { source: string; meta?: Record<string, any> }
       | undefined;
     expect(batchContext?.source).toBe("list.batch");
     expect(batchContext?.meta?.nexusDOM.list.id).toEqual(expect.any(Number));
     expect(batchContext?.meta?.nexusDOM.list.operations).toHaveLength(3);
+  });
+
+  it("reconciles the final list when an action only carries its last operation", () => {
+    const model = store({
+      state: { items: ["A", "B", "C", "D"].map((id) => ({ id })) },
+      acts: ({ list, set, get }) => ({
+        moveTwice() {
+          const items = list("items");
+          items.move(0, 1);
+          items.move(2, 3);
+        },
+        moveAndSet() {
+          list("items").move(0, 1);
+          set({ items: [...get("items")].reverse() });
+        },
+      }),
+    });
+    const List = component(({ $, acts }) => (
+      <>
+        <button onClick={acts.moveTwice}>Move</button>
+        <button onClick={acts.moveAndSet}>Set</button>
+        {$.items.each((item) => <p>{item.id}</p>)}
+      </>
+    ), [model]);
+    const host = document.createElement("div");
+    const root = createApp().render(<List />, host, { schedule: "manual" });
+    const rows = [...host.querySelectorAll("p")];
+    const [move, set] = host.querySelectorAll("button");
+
+    move!.click();
+    root.flush();
+    expect([...host.querySelectorAll("p")]).toEqual([rows[1], rows[0], rows[3], rows[2]]);
+
+    set!.click();
+    root.flush();
+    expect([...host.querySelectorAll("p")]).toEqual([rows[2], rows[3], rows[1], rows[0]]);
+    root.dispose();
+  });
+
+  it.each([false, true])("preserves keyed input on a tracked rerender (nested: %s)", (nested) => {
+    const model = store({
+      state: { items: [{ id: 1, title: "A" }, { id: 2, title: "B" }], note: "Initial" },
+      acts: ({ list, set }) => ({
+        move() {
+          list("items").move(1, 0);
+          set({ note: "Updated" });
+        },
+      }),
+    });
+    const readNote = vi.fn();
+    const Board = component(({ $, state, acts }) => {
+      const note = state.note;
+      const rows = $.items.each((item) => (
+        <label data-id={item.id}>
+          {item.title}<input />
+          <button onClick={() => readNote(note)}>Read note</button>
+        </label>
+      ));
+      return <>
+        <button onClick={acts.move}>Move</button>
+        <output>{state.items.length}</output>
+        {nested ? <section>{rows}</section> : rows}
+        <aside>{note}</aside>
+      </>;
+    }, [model]);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp();
+    try {
+      const root = app.render(<Board />, host, { schedule: "manual" });
+      const input = host.querySelector("input")!;
+      input.value = "Draft";
+      input.focus();
+      host.querySelector("button")!.click();
+      root.flush();
+      expect([...host.querySelectorAll("label")].map((row) => row.dataset.id)).toEqual(["2", "1"]);
+      expect(host.querySelector('[data-id="1"] input')).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("Draft");
+      host.querySelector<HTMLButtonElement>('[data-id="1"] button')!.click();
+      expect(readNote).toHaveBeenCalledWith("Updated");
+      expect(host.querySelector("aside")?.textContent).toBe("Updated");
+    } finally {
+      app.dispose();
+      host.remove();
+    }
+  });
+
+  it("preserves draft input when a tracked component recreates its filtered selector", () => {
+    const model = store({
+      state: { query: "", items: [{ id: 1, label: "Review" }, { id: 2, label: "Publish" }] },
+      acts: ({ set }) => ({
+        narrow: () => set({ query: "Review" }),
+        update: () => set({ items: [{ id: 1, label: "Review draft" }, { id: 2, label: "Publish" }] }),
+      }),
+    });
+    const View = component(({ state, select, acts }) => {
+      const query = state.model.query;
+      const filtered = select(({ model }) => model.items.filter((item) => item.label.includes(query)));
+      return <>
+        <button onClick={acts.model.narrow}>Filter</button>
+        <button onClick={acts.model.update}>Update</button>
+        <ol>{filtered.each((item) => <li>{item.label}<input /></li>)}</ol>
+      </>;
+    }, { model });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = createApp();
+    try {
+      const root = app.render(<View />, host, { schedule: "manual" });
+      const input = host.querySelector("input")!;
+      input.focus();
+      input.value = "Draft";
+      const [filter, update] = host.querySelectorAll("button");
+      filter!.click();
+      root.flush();
+      expect(host.querySelectorAll("li")).toHaveLength(1);
+      expect(host.querySelector("input")).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("Draft");
+      update!.click();
+      root.flush();
+      expect(host.querySelector("li")?.textContent).toBe("Review draft");
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("Draft");
+    } finally {
+      app.dispose();
+      host.remove();
+    }
+  });
+
+  it("reports both slices when they declare the same store action", () => {
+    type State = { count: number };
+    type Actions = { save(): void };
+    const first = createActs<State, Actions>(() => ({ save() {} }));
+    const second = createActs<State, Actions>(() => ({ save() {} }));
+    const model = store({ state: { count: 0 }, acts: [first, second] });
+    const View = component(({ state }) => <p>{state.count}</p>, [model]);
+    const host = document.createElement("div");
+    expect(() => createApp(<View />, host)).toThrow(expect.objectContaining({
+      code: "DUPLICATE_ACTION",
+      message: expect.stringContaining('Action "save" appears in slices 1 and 2'),
+    }));
+    expect(host.childNodes).toHaveLength(0);
+  });
+
+  it.each(["map", "select", "each"] as const)("handles %s computation errors in an owned view", (mode) => {
+    let write!: (count: number) => void;
+    const model = store({
+      state: { count: 0 },
+      setup({ $ }) {
+        write = (count) => $.count.set(count);
+      },
+    });
+    const failure = new Error("Bad calculation");
+    const checkValue = (count: number) => {
+      if (count === 1) throw failure;
+      return count;
+    };
+    const Broken = component(({ $, select }) => {
+      if (mode === "map") return <p>{$.count.map(checkValue)}</p>;
+      if (mode === "select") return <p>{select(({ count }) => checkValue(count))}</p>;
+      return $.count.map((count) => [checkValue(count)]).each((item) => <p>{item}</p>);
+    }, [model]);
+    const Sibling = component(({ $ }) => <output>{$.count}</output>, [model]);
+    const host = document.createElement("div");
+    const seen = vi.fn();
+    const app = createApp();
+    const root = app.render(<>
+      <ErrorBoundary fallback={(error, reset) => {
+        seen(error);
+        return <button onClick={reset}>Reset</button>;
+      }}><Broken /></ErrorBoundary>
+      <Sibling />
+    </>, host, { schedule: "manual" });
+    expect(() => write(1)).not.toThrow();
+    root.flush();
+    expect(seen).toHaveBeenCalledWith(failure);
+    expect(host.querySelector("output")?.textContent).toBe("1");
+    write(2);
+    host.querySelector("button")!.click();
+    root.flush();
+    expect(host.querySelector("p")?.textContent).toBe("2");
+    app.dispose();
+  });
+
+  it("reads the current list draft and reports a conflicting store write", () => {
+    const model = createNexus({ state: { items: ["A", "B", "C", "D"] } });
+    const { list } = createListHelpers(model.get, model.set);
+    const items = list("items");
+    items.batch((draft, getItems) => {
+      draft.remove(0);
+      expect(model.get("items")).toEqual(["A", "B", "C", "D"]);
+      draft.move(getItems().indexOf("C"), 0);
+    });
+    expect(model.get("items")).toEqual(["C", "B", "D"]);
+    expect(() => items.batch((draft) => {
+      draft.remove(0);
+      model.set({ items: ["New"] });
+    })).toThrow(expect.objectContaining({ code: "LIST_BATCH_CONFLICT" }));
+    expect(model.get("items")).toEqual(["New"]);
+    expect(() => list("missing" as "items").append("B")).toThrow(expect.objectContaining({
+      code: "INVALID_LIST_FIELD",
+      message: expect.stringContaining('"missing" must be an array'),
+    }));
+  });
+
+  it("commits sibling bindings before reporting an unhandled computation error", () => {
+    const model = createNexus({ state: { count: 0 } });
+    const $ = bind(model);
+    const failure = new Error("Bad calculation");
+    const calculated = $.count.map((count) => {
+      if (count === 1) throw failure;
+      return count;
+    });
+    const host = document.createElement("div");
+    const root = render(<><p>{calculated}</p><output>{$.count}</output></>, host, { schedule: "manual" });
+    expect(() => model.set({ count: 1 })).not.toThrow();
+    expect(() => root.flush()).toThrow(failure);
+    expect(host.querySelector("output")?.textContent).toBe("1");
+    model.set({ count: 2 });
+    root.flush();
+    expect(host.querySelector("p")?.textContent).toBe("2");
+    root.dispose();
+  });
+
+  it("binds a store field named $select independently of select()", () => {
+    const model = store({ state: { $select: 7 } });
+    const Count = component(({ $, select }) => (
+      <><span>{$.$select}</span><output>{select((state) => state.$select * 2)}</output></>
+    ), [model]);
+    const host = document.createElement("div");
+    const app = createApp(<Count />, host);
+    expect(host.textContent).toBe("714");
+    app.dispose();
+  });
+
+  it("reads current state in handlers without subscribing a component that only reads on click", () => {
+    const model = store({ state: { count: 0 } });
+    const report = vi.fn();
+    let readerRenders = 0;
+    const Reader = component(({ state }) => {
+      readerRenders++;
+      return <button onClick={() => report(state.count)}>Read</button>;
+    }, [model]);
+    const Tracked = component(({ state }) => {
+      const count = state.count;
+      return <button onClick={() => report(count)}>{count}</button>;
+    }, [model]);
+    const Counter = component(({ $ }) => (
+      <button onClick={() => $.count.set((count) => count + 1)}>{$.count}</button>
+    ), [model]);
+    const host = document.createElement("div");
+    const root = createApp().render(<><Reader /><Tracked /><Counter /></>, host, {
+      schedule: "manual",
+    });
+    const [reader, tracked, counter] = host.querySelectorAll("button");
+
+    counter!.click();
+    expect(tracked!.textContent).toBe("0");
+    reader!.click();
+    root.flush();
+    tracked!.click();
+    expect(report.mock.calls).toEqual([[1], [1]]);
+    expect(tracked!.textContent).toBe("1");
+    expect(readerRenders).toBe(1);
+    root.dispose();
+  });
+
+  it("reads named state after await without changing render dependencies", async () => {
+    const counter = store({ state: { count: 0 } });
+    const text = store({ state: { label: "Read" } });
+    const report = vi.fn();
+    const render = vi.fn();
+    const Reader = component(({ state, $ }) => {
+      render();
+      return (
+        <button onClick={async () => {
+          report(state.counter.count);
+          $.counter.count.set((count) => count + 1);
+          await Promise.resolve();
+          report(state.counter.count);
+        }}>{state.text.label}</button>
+      );
+    }, { counter, text });
+    const host = document.createElement("div");
+    const root = createApp().render(<Reader />, host, { schedule: "manual" });
+    host.querySelector("button")!.click();
+    await Promise.resolve();
+    host.querySelector("button")!.click();
+    await Promise.resolve();
+    root.flush();
+    expect(report.mock.calls).toEqual([[0], [1], [1], [2]]);
+    expect(render).toHaveBeenCalledOnce();
+    root.dispose();
+  });
+
+  it("updates a row's conditional markup when the live field changes", () => {
+    const model = store({ state: { tasks: [
+      { id: 1, title: "Review", done: true },
+      { id: 2, title: "Publish", done: false },
+    ] } });
+    const Tasks = component(({ $ }) => (
+      <>
+        <button onClick={() => $.tasks.set((tasks) => tasks.map((task) =>
+          task.id === 1 ? { ...task, done: false } : task
+        ))}>Reopen</button>
+        <ul>{$.tasks.each((task) => task.done.if(null, <li>{task.title}</li>))}</ul>
+      </>
+    ), [model]);
+    const host = document.createElement("div");
+    const root = createApp().render(<Tasks />, host, { schedule: "manual" });
+    const publish = host.querySelector("li");
+    expect(publish?.textContent).toBe("Publish");
+    host.querySelector("button")!.click();
+    root.flush();
+    expect([...host.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["Review", "Publish"]);
+    expect(host.querySelector("li:last-of-type")).toBe(publish);
+    root.dispose();
+  });
+
+  it("types nested render state as readonly and list batch callbacks as synchronous", () => {
+    const model = store({
+      state: { items: [{ title: "First" }] },
+      acts: ({ list }) => ({
+        append() {
+          const items = list("items");
+          if (false) {
+            // @ts-expect-error Asynchronous callbacks cannot share a list batch.
+            items.batch(async () => {});
+          }
+          items.batch((batch) => batch.append({ title: "Second" }));
+        },
+      }),
+    });
+    const Flat = component(({ state }) => {
+      if (false) {
+        // @ts-expect-error Render snapshots expose readonly nested fields.
+        state.items[0]!.title = "Updated";
+      }
+      return <p>{state.items.length}</p>;
+    }, [model]);
+    const Named = component(({ state, acts }) => {
+      if (false) {
+        // @ts-expect-error Named render snapshots expose readonly arrays.
+        state.model.items.push({ title: "Updated" });
+      }
+      return <button onClick={acts.model.append}>{state.model.items.length}</button>;
+    }, { model });
+    const host = document.createElement("div");
+    const root = createApp().render(<><Flat /><Named /></>, host, { schedule: "manual" });
+    host.querySelector("button")!.click();
+    root.flush();
+    expect(host.textContent).toBe("22");
+    root.dispose();
+  });
+
+  it("finishes keyed, root, app and store cleanup before reporting a failure", () => {
+    const failure = new Error("row cleanup failed");
+    const cleanup = vi.fn<(name: string) => void>();
+    const model = store({
+      state: { items: ["first"] },
+      acts: ({ list }) => ({ append: () => list("items").append("second") }),
+      setup({ onCleanup }) {
+        onCleanup(() => cleanup("setup"));
+      },
+      mount: () => () => cleanup("mount"),
+    });
+    const Row = ({ name }: { name: string }) => {
+      onCleanup(() => cleanup(name));
+      if (name === "first") onCleanup(() => { throw failure; });
+      return <p>{name}</p>;
+    };
+    const List = component(({ $, acts }) => (
+      <>
+        <button onClick={acts.append}>Append</button>
+        {$.items.each((item) => <Row name={item.get()} />)}
+      </>
+    ), [model]);
+    const app = createApp();
+    const host = document.createElement("div");
+    const otherHost = document.createElement("div");
+    app.onCleanup(() => cleanup("app"));
+    const root = app.render(<List />, host, { schedule: "manual" });
+    app.render(<p>Other root</p>, otherHost);
+    host.querySelector("button")!.click();
+    root.flush();
+    expect(host.querySelectorAll("p")).toHaveLength(2);
+
+    expect(() => app.dispose()).toThrow(failure);
+    expect(cleanup.mock.calls.flat()).toEqual(["first", "second", "app", "mount", "setup"]);
+    expect(host.childNodes).toHaveLength(0);
+    expect(otherHost.childNodes).toHaveLength(0);
+    expect(() => app.dispose()).not.toThrow();
+    expect(cleanup).toHaveBeenCalledTimes(5);
   });
 
   it("dispatches row and changed-field subscriptions independently", () => {
@@ -920,14 +1315,14 @@ describe("nexus-dom rendering model", () => {
     const store = createNexus({
       state: { first: "Ada", last: "Lovelace", unrelated: 0 },
     });
-    const $ = bind(store);
     const commits = vi.fn();
     const renderer = createDOMRenderer({
       schedule: "manual",
       onCommit: commits,
     });
     const host = document.createElement("div");
-    const fullName = $.$select((state) => `${state.first} ${state.last}`);
+    const state = store.get();
+    const fullName = createTrackedSelector(store, ({ first, last }: typeof state) => `${first} ${last}`);
 
     renderer.mount(<p>{fullName}</p>, host);
     store.set({ unrelated: 1 });
@@ -946,10 +1341,12 @@ describe("nexus-dom rendering model", () => {
     const store = createNexus({
       state: { useA: true, a: "A", b: "B" },
     });
-    const $ = bind(store);
     const renderer = createDOMRenderer({ schedule: "manual" });
     const host = document.createElement("div");
-    const selected = $.$select((state) => (state.useA ? state.a : state.b));
+    const initial = store.get();
+    const selected = createTrackedSelector(store, (state: typeof initial) => (
+      state.useA ? state.a : state.b
+    ));
 
     renderer.mount(<p>{selected}</p>, host);
     store.set({ useA: false });
@@ -1448,12 +1845,35 @@ describe("nexus-dom rendering model", () => {
     root.dispose();
   });
 
+  it("generates a row context ID on first read", () => {
+    const generateId = vi.spyOn(Owner.prototype, "id");
+    const $ = bind(createNexus({ state: { tags: ["review"] } }));
+    const report = vi.fn();
+    const host = document.createElement("div");
+    const root = render($.tags.each((tag, row) => (
+      <button onClick={() => report(row.id)}>{tag}</button>
+    )), host);
+    try {
+      expect(generateId).not.toHaveBeenCalled();
+      const button = host.querySelector("button")!;
+      button.click();
+      button.click();
+      expect(generateId).toHaveBeenCalledOnce();
+      const id = report.mock.calls[0]![0];
+      expect(id).toMatch(/^nxs-[A-Za-z0-9]{7}$/);
+      expect(report.mock.calls).toEqual([[id], [id]]);
+    } finally {
+      root.dispose();
+      generateId.mockRestore();
+    }
+  });
+
   it("keeps generated row IDs through known moves of equal values", () => {
     const data = createNexus({ state: { items: ["same", "same", "other"] } });
     const $ = bind(data);
     const items = createListHelpers(data.get, data.set).list("items");
     const host = document.createElement("div");
-    const root = render($.items.each((item) => <p id={item.$id}>{item}</p>),
+    const root = render($.items.each((item, { id }) => <p id={id}>{item}</p>),
       host, { schedule: "manual" });
     const before = [...host.children];
     expect(new Set(before.map((row) => row.id)).size).toBe(3);
@@ -1463,7 +1883,7 @@ describe("nexus-dom rendering model", () => {
     root.flush();
     expect([...host.children]).toEqual([before[0], before[2], before[1]]);
 
-    items.set(["different", "same", "other"]);
+    data.set({ items: ["different", "same", "other"] });
     root.flush();
     expect([...host.children].map((row) => row.textContent)).toEqual(["different", "same", "other"]);
     expect(host.children[2]).toBe(before[2]);

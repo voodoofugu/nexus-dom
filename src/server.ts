@@ -3,6 +3,7 @@ import { resolveRowKeys } from "./row-identity.js";
 import { Owner, withOwner } from "./owner.js";
 import { createStoreViewRegistry } from "./store-view.js";
 import { nexusDOMError } from "./errors.js";
+import { runDisposal, throwAfterDisposal } from "./disposal.js";
 import { checkedDOMValue, isEventProperty } from "./dom-prop-policy.js";
 import { hydrationText } from "./hydration-markers.js";
 import { serializeHydrationState } from "./hydration-state.js";
@@ -15,7 +16,7 @@ import type { Renderable, VNode } from "./types.js";
  */
 export interface ServerRenderOptions {
   idPrefix?: string;
-  /** Emits structural markers required by hydrate(). */
+  /** Emits markers, the root ID prefix and store snapshots for hydration. */
   hydration?: boolean;
 }
 
@@ -52,7 +53,7 @@ const styleText = (value: Record<string, unknown>) =>
  * renders JSX to an HTML string without a browser DOM.
  * @description
  * Each call resolves its own lazy stores. Set `hydration: true`
- * to include the markers and store snapshots the client uses.
+ * to include the markers, root ID prefix and store snapshots the client uses.
  * @param view JSX, a live value or another renderable value.
  * @param options hydration output and the root ID prefix.
  * @returns the serialized HTML fragment.
@@ -67,7 +68,8 @@ export function renderToString(
   options: ServerRenderOptions = {}
 ) {
   const storeViews = createStoreViewRegistry({ runSetup: false });
-  const root = new Owner(undefined, true, options.idPrefix ?? "ssr");
+  const idPrefix = options.idPrefix ?? "ssr";
+  const root = new Owner(undefined, true, idPrefix);
 
   const render = (current: Renderable, owner: Owner): string => {
     if (
@@ -99,7 +101,8 @@ export function renderToString(
         true,
         owner.reserveIdSegment("t")
       );
-      return render(vnode.project(vnode.source.get()), branchOwner);
+      const view = vnode.track ? vnode.track().value : vnode.project(vnode.source.get());
+      return render(view, branchOwner);
     }
     if (vnode.kind === "fragment") {
       return render(vnode.props.children as Renderable, owner);
@@ -116,7 +119,7 @@ export function renderToString(
       const regionId = owner.reserveIdSegment("l");
       const items = vnode.source.get();
       let nextSlot = 0;
-      const keys = resolveRowKeys(items, vnode.key, () => ({ slot: nextSlot++ }));
+      const keys = resolveRowKeys(items, () => ({ slot: nextSlot++ }));
       return keys
         .map((key, index) => {
           const rowOwner = new Owner(
@@ -124,8 +127,8 @@ export function renderToString(
             true,
             owner.keyedIdSegment(regionId, key)
           );
-          const { live } = createMutableLiveItem<unknown, unknown>(items[index], rowOwner);
-          return render(vnode.project(live), rowOwner);
+          const { live, row } = createMutableLiveItem<unknown, unknown>(items[index], rowOwner);
+          return render(vnode.project(live, row), rowOwner);
         })
         .join("");
     }
@@ -189,14 +192,17 @@ export function renderToString(
     return `<${vnode.type}${attributes}>${render(vnode.props.children as Renderable, owner)}</${vnode.type}>`;
   };
 
+  const dispose = () => runDisposal((attempt) => {
+    attempt(storeViews.dispose);
+    attempt(() => root.dispose());
+  });
+  let html: string;
   try {
-    const html = render(view, root);
-    const snapshots = storeViews.snapshots();
-    return options.hydration && snapshots.length > 0
-      ? html + serializeHydrationState(snapshots)
-      : html;
-  } finally {
-    storeViews.dispose();
-    root.dispose();
+    html = render(view, root);
+    if (options.hydration) html += serializeHydrationState(storeViews.snapshots(), idPrefix);
+  } catch (error) {
+    throwAfterDisposal(error, dispose);
   }
+  dispose();
+  return html;
 }

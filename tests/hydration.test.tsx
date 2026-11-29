@@ -14,6 +14,34 @@ import {
 import { renderToString } from "nexus-dom/server";
 
 describe("nexus-dom hydration", () => {
+  it.each([undefined, "form-->root"])(
+    "uses the server idPrefix %s without client options or store snapshots",
+    (idPrefix) => {
+      const click = vi.fn();
+      const Field = component(({ id }) => <button id={id} onClick={() => click(id)}>Email</button>);
+      const host = document.createElement("div");
+      host.innerHTML = renderToString(<Field />, {
+        hydration: true,
+        ...(idPrefix === undefined ? {} : { idPrefix }),
+      });
+      const button = host.querySelector("button")!;
+      const serverId = button.id;
+      const app = createApp();
+
+      if (idPrefix !== undefined) {
+        expect(() => app.hydrate(<Field />, host, { idPrefix: "wrong" })).toThrowError(
+          expect.objectContaining({ code: "HYDRATION_STATE_INVALID" })
+        );
+      }
+      const root = app.hydrate(<Field />, host);
+      expect(host.querySelector("button")).toBe(button);
+      button.click();
+      expect(click).toHaveBeenCalledWith(serverId);
+      root.dispose();
+      expect(host.childNodes).toHaveLength(0);
+    }
+  );
+
   it("reuses elements and attaches live text, properties, events and refs", () => {
     const store = createNexus({ state: { count: 0 } });
     const $ = bind(store);
@@ -290,7 +318,7 @@ describe("nexus-dom hydration", () => {
   it("keeps hydration state isolated between roots", () => {
     const initial = { count: 1 };
     const model = store({ state: initial });
-    const Counter = component(({ state }) => <p>{state.count}</p>, [model]);
+    const Counter = component(({ state, id }) => <p id={id}>{state.count}</p>, [model]);
     const firstHTML = renderToString(<Counter />, {
       hydration: true,
       idPrefix: "first",
@@ -306,11 +334,12 @@ describe("nexus-dom hydration", () => {
     firstHost.innerHTML = firstHTML;
     secondHost.innerHTML = secondHTML;
 
-    createApp().hydrate(<Counter />, firstHost, { idPrefix: "first" });
-    createApp().hydrate(<Counter />, secondHost, { idPrefix: "second" });
+    createApp().hydrate(<Counter />, firstHost);
+    createApp().hydrate(<Counter />, secondHost);
 
     expect(firstHost.textContent).toBe("1");
     expect(secondHost.textContent).toBe("2");
+    expect(firstHost.firstElementChild!.id).not.toBe(secondHost.firstElementChild!.id);
   });
 
   it("keeps restored state when a mismatch remounts the root", () => {
@@ -431,7 +460,7 @@ describe("nexus-dom hydration", () => {
 
   it("hydrates rows with generated IDs without requiring keys in the data", () => {
     const $ = bind(createNexus({ state: { items: ["same", "same"] } }));
-    const App = () => <ol>{$.items.each((item) => <li id={item.$id}>{item}</li>)}</ol>;
+    const App = () => <ol>{$.items.each((item, { id }) => <li id={id}>{item}</li>)}</ol>;
     const host = document.createElement("div");
     const idPrefix = "anonymous-rows";
     host.innerHTML = renderToString(<App />, { hydration: true, idPrefix });

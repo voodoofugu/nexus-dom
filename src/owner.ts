@@ -1,5 +1,6 @@
 import type { RowKey } from "./row-identity.js";
 import { nexusDOMError } from "./errors.js";
+import { runDisposal } from "./disposal.js";
 
 type Cleanup = () => void;
 type ErrorHandler = (error: unknown) => void;
@@ -188,21 +189,32 @@ export class Owner {
     this.disposed = true;
     this.mounts = undefined;
 
-    if (this.children) {
-      for (const child of Array.from(this.children)) child.dispose();
-      this.children.clear();
+    const cleanups = this.cleanups;
+    if (!this.children?.size && !Array.isArray(cleanups)) {
       this.children = undefined;
+      this.cleanups = undefined;
+      this.parent?.children?.delete(this);
+      cleanups?.();
+      return;
     }
 
-    const cleanups = this.cleanups;
-    if (Array.isArray(cleanups)) {
-      for (let index = cleanups.length - 1; index >= 0; index--) {
-        cleanups[index]?.();
+    runDisposal((attempt) => {
+      if (this.children) {
+        for (const child of Array.from(this.children)) attempt(() => child.dispose());
+        this.children.clear();
+        this.children = undefined;
       }
-      cleanups.length = 0;
-    } else cleanups?.();
-    this.cleanups = undefined;
-    this.parent?.children?.delete(this);
+
+      if (Array.isArray(cleanups)) {
+        for (let index = cleanups.length - 1; index >= 0; index--) {
+          const cleanup = cleanups[index];
+          if (cleanup) attempt(cleanup);
+        }
+        cleanups.length = 0;
+      } else if (cleanups) attempt(cleanups);
+      this.cleanups = undefined;
+      this.parent?.children?.delete(this);
+    });
   }
 }
 

@@ -21,6 +21,8 @@ export interface ErrorBoundaryProps {
  * @description
  * The fallback receives the error and a reset function. Reset renders
  * the original children using current state.
+ * Handles initial rendering and scheduled DOM updates, including live
+ * computations used in the subtree.
  * @param props protected children and fallback content or callback.
  * @returns an owned boundary region.
  * @example

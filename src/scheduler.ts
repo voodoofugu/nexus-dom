@@ -30,6 +30,7 @@ export function createScheduler<C>(
 
     let updates = 0;
     const contexts: C[] = [];
+    let errors: unknown[] | undefined;
 
     while (pending.size > 0) {
       const batch = Array.from(pending.values());
@@ -51,8 +52,12 @@ export function createScheduler<C>(
           } catch (boundaryError) {
             unhandled = boundaryError;
           }
-          if (options.onError) options.onError(unhandled);
-          else throw unhandled;
+          try {
+            if (options.onError) options.onError(unhandled);
+            else (errors ??= []).push(unhandled);
+          } catch (reportingError) {
+            (errors ??= []).push(reportingError);
+          }
         }
       }
     }
@@ -60,6 +65,8 @@ export function createScheduler<C>(
     if (updates > 0) {
       options.onCommit?.({ updates, contexts } satisfies CommitEvent<C>);
     }
+    if (errors?.length === 1) throw errors[0];
+    if (errors) throw new AggregateError(errors, "nexus-dom: Multiple errors during rendering.");
   };
 
   return {

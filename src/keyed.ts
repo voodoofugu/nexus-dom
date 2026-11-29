@@ -1,5 +1,6 @@
 import { Owner } from "./owner.js";
-import { createMutableLiveItem } from "./live.js";
+import { runDisposal, throwAfterDisposal } from "./disposal.js";
+import { createMutableLiveItem, subscribeForRender } from "./live.js";
 import { inferredRowKey, resolveRowKeys, type RowKey } from "./row-identity.js";
 import {
   hasListOperationPayload,
@@ -8,20 +9,24 @@ import {
   type ListOperation,
 } from "./list.js";
 import type { Scheduler } from "./scheduler.js";
-import type { KeyedVNode, LiveItem, Renderable } from "./types.js";
+import type { KeyedVNode, Renderable } from "./types.js";
 
 interface KeyedBlock {
   readonly key: RowKey;
   nodes: BlockNodes;
   owner: Owner;
-  live: LiveItem<unknown, unknown>;
-  controller: {
-    get(): unknown;
-    set(item: unknown, context?: unknown): void;
-  };
+  controller: RowItem["controller"];
+  projection?: { live: RowItem["live"]; row: RowItem["row"]; view: Renderable };
 }
 
+type RowItem = ReturnType<typeof createMutableLiveItem<unknown, unknown>>;
 type BlockNodes = Node | Node[];
+
+export interface MountedKeyedRegion {
+  readonly start: Node;
+  readonly end: Node;
+  update(vnode: KeyedVNode): void;
+}
 
 interface MountKeyedOptions<C> {
   target: Node;
@@ -29,6 +34,9 @@ interface MountKeyedOptions<C> {
   vnode: KeyedVNode;
   scheduler: Scheduler<C>;
   renderInto(view: Renderable, target: Node, owner: Owner): void;
+  reconcileView(previous: Renderable, next: Renderable, nodes: readonly Node[], owner: Owner): boolean;
+  register?: (region: MountedKeyedRegion) => void;
+  preparePatch(owner: Owner): void;
   hydration?: {
     node: Node | null;
     hydrateInto(
@@ -57,8 +65,11 @@ function removeNodes(nodes: BlockNodes) {
 }
 
 function removeBlock(block: KeyedBlock) {
-  block.owner.dispose();
-  removeNodes(block.nodes);
+  try {
+    block.owner.dispose();
+  } finally {
+    removeNodes(block.nodes);
+  }
 }
 
 type StatefulParentNode = ParentNode & {
@@ -169,26 +180,39 @@ export function mountKeyedRegion<C>({
   vnode,
   scheduler,
   renderInto,
+  reconcileView,
+  register,
+  preparePatch,
   hydration,
 }: MountKeyedOptions<C>) {
   const document = target.ownerDocument ?? (target as Document);
+  const start = register ? document.createTextNode("") : undefined;
   const end = document.createTextNode("");
+  if (start) target.insertBefore(start, hydration ? hydration.node : null);
   if (!hydration) target.appendChild(end);
 
   const token = {};
   const blocks = new Map<RowKey, KeyedBlock>();
   let currentBlocks: KeyedBlock[] = [];
   let active = true;
-  let nextItems = vnode.source.get();
+  let source = vnode.source;
+  let nextSource = source;
+  let nextItems = source.get();
+  let renderedItems: readonly unknown[] | undefined = nextItems;
+  let operationStart = nextItems;
   let nextOperation: ListOperation | ListOperation[] | undefined;
   let pending = false;
+  let queued = false;
+  let project = vnode.project;
+  let nextProject = project;
+  let updateContext: unknown;
+  let sourceError: { error: unknown } | undefined;
   let initialFragment: DocumentFragment | undefined = hydration
     ? undefined
     : document.createDocumentFragment();
   let hydrationCursor = hydration?.node;
   let initialHydration = hydration !== undefined;
   const regionId = owner.reserveIdSegment("l");
-  const readKey = vnode.key ?? inferredRowKey;
   let nextSlot = 0;
   const allocateKey = () => ({ slot: nextSlot++ });
 
@@ -218,11 +242,14 @@ export function mountKeyedRegion<C>({
       // Blocks are disposed by the keyed region, but retain its error scope.
       owner: blockOwner,
       nodes: end,
-      live: mutable.live,
       controller: mutable.controller,
     };
     try {
-      const view = vnode.project(block.live);
+      const view = project(mutable.live, mutable.row);
+      if (register) {
+        preparePatch(blockOwner);
+        block.projection = { live: mutable.live, row: mutable.row, view };
+      }
       if (initialHydration) {
         const previous = hydrationCursor
           ? hydrationCursor.previousSibling
@@ -254,8 +281,10 @@ export function mountKeyedRegion<C>({
         if (owner.isMounted()) block.owner.mount();
       }
     } catch (error) {
-      block.owner.dispose();
-      throw error;
+      throwAfterDisposal(error, () => {
+        if (!initialHydration && block.nodes !== end) removeBlock(block);
+        else block.owner.dispose();
+      });
     }
     return block;
   };
@@ -286,25 +315,27 @@ export function mountKeyedRegion<C>({
     currentBlocks = nextBlocks;
   };
 
-  const reconcile = (context?: unknown) => {
+  const reconcile = (
+    items: readonly unknown[],
+    attempt: (cleanup: () => void) => void,
+    context?: unknown
+  ) => {
     const nextBlocks: KeyedBlock[] = [];
     // Reuse an anonymous row only when the value has a single match on
     // both sides. Equal duplicates have no distinguishable array identity.
     let previousAnonymous: Map<unknown, KeyedBlock | null> | undefined;
     let nextValues: Map<unknown, number> | undefined;
-    if (!vnode.key) {
-      for (const block of currentBlocks) {
-        if (typeof block.key !== "object") continue;
-        const item = block.controller.get();
-        previousAnonymous ??= new Map();
-        previousAnonymous.set(item, previousAnonymous.has(item) ? null : block);
-      }
-      if (previousAnonymous) {
-        nextValues = new Map();
-        for (const item of nextItems) nextValues.set(item, (nextValues.get(item) ?? 0) + 1);
-      }
+    for (const block of currentBlocks) {
+      if (typeof block.key !== "object") continue;
+      const item = block.controller.get();
+      previousAnonymous ??= new Map();
+      previousAnonymous.set(item, previousAnonymous.has(item) ? null : block);
     }
-    const keys = resolveRowKeys(nextItems, vnode.key, (item) => {
+    if (previousAnonymous) {
+      nextValues = new Map();
+      for (const item of items) nextValues.set(item, (nextValues.get(item) ?? 0) + 1);
+    }
+    const keys = resolveRowKeys(items, (item) => {
       const previous = previousAnonymous?.get(item);
       if (previous && nextValues?.get(item) === 1 && Object.is(previous.controller.get(), item)) {
         return previous.key;
@@ -316,7 +347,7 @@ export function mountKeyedRegion<C>({
       currentBlocks.map((block, index) => [block.key, index] as const)
     );
     keys.forEach((key, index) => {
-      const item = nextItems[index];
+      const item = items[index];
       let block = blocks.get(key);
       if (!block) {
         block = createBlock(key, item);
@@ -329,8 +360,8 @@ export function mountKeyedRegion<C>({
 
     for (const [key, block] of blocks) {
       if (nextKeys.has(key)) continue;
-      removeBlock(block);
       blocks.delete(key);
+      attempt(() => removeBlock(block));
     }
 
     if (initialFragment) {
@@ -352,14 +383,16 @@ export function mountKeyedRegion<C>({
 
   const applyOperation = (
     operation: ListOperation,
+    items: readonly unknown[],
+    attempt: (cleanup: () => void) => void,
     context?: unknown,
     validateFinalState = true
   ): boolean => {
     if (operation.type === "batch") {
       for (const nested of operation.operations) {
-        if (!applyOperation(nested, context, false)) return false;
+        if (!applyOperation(nested, items, attempt, context, false)) return false;
       }
-      return !validateFinalState || currentBlocks.length === nextItems.length;
+      return !validateFinalState || currentBlocks.length === items.length;
     }
 
     if (operation.type === "insert") {
@@ -374,15 +407,13 @@ export function mountKeyedRegion<C>({
       }
       if (
         validateFinalState &&
-        nextItems.length !== currentBlocks.length + operation.count
+        items.length !== currentBlocks.length + operation.count
       ) {
         return false;
       }
       const payload = readListOperationPayload(operation);
       if (!Array.isArray(payload) || payload.length !== operation.count) return false;
-      const items = payload as unknown[];
-
-      const keyedItems = items.map((item) => ({ item, key: readKey(item) ?? allocateKey() }));
+      const keyedItems = payload.map((item) => ({ item, key: inferredRowKey(item) ?? allocateKey() }));
       const insertedKeys = new Set<RowKey>();
       for (const { key } of keyedItems) {
         if (blocks.has(key) || insertedKeys.has(key)) return false;
@@ -420,7 +451,7 @@ export function mountKeyedRegion<C>({
       }
       if (
         validateFinalState &&
-        nextItems.length !== currentBlocks.length - operation.count
+        items.length !== currentBlocks.length - operation.count
       ) {
         return false;
       }
@@ -428,7 +459,7 @@ export function mountKeyedRegion<C>({
       if (removed.length !== operation.count) return false;
       for (const block of removed) {
         blocks.delete(block.key);
-        removeBlock(block);
+        attempt(() => removeBlock(block));
       }
       return true;
     }
@@ -444,14 +475,14 @@ export function mountKeyedRegion<C>({
       ) {
         return false;
       }
-      if (validateFinalState && nextItems.length !== currentBlocks.length) return false;
+      if (validateFinalState && items.length !== currentBlocks.length) return false;
       const block = currentBlocks[operation.from];
       if (!block) return false;
       if (validateFinalState) {
-        const targetItem = nextItems[operation.to];
+        const targetItem = items[operation.to];
         const matches = typeof block.key === "object"
           ? Object.is(targetItem, block.controller.get())
-          : readKey(targetItem) === block.key;
+          : inferredRowKey(targetItem) === block.key;
         if (!matches) {
           return false;
         }
@@ -505,20 +536,20 @@ export function mountKeyedRegion<C>({
       ) {
         return false;
       }
-      if (validateFinalState && nextItems.length !== currentBlocks.length) return false;
+      if (validateFinalState && items.length !== currentBlocks.length) return false;
       const previous = currentBlocks[operation.index];
       const item = readListOperationPayload(operation);
       if (!previous || !hasListOperationPayload(operation)) return false;
-      const key = readKey(item) ?? (typeof previous.key === "object" ? previous.key : allocateKey());
+      const key = inferredRowKey(item) ?? (typeof previous.key === "object" ? previous.key : allocateKey());
       if (key === previous.key) {
         previous.controller.set(item, context);
         return true;
       }
       if (blocks.has(key)) return false;
 
-      blocks.delete(previous.key);
-      removeBlock(previous);
       const replacement = createBlock(key, item);
+      blocks.delete(previous.key);
+      attempt(() => removeBlock(previous));
       blocks.set(key, replacement);
       currentBlocks[operation.index] = replacement;
       const reference = currentBlocks[operation.index + 1]
@@ -529,7 +560,7 @@ export function mountKeyedRegion<C>({
     }
 
     if (operation.type === "reorder") {
-      if (validateFinalState && nextItems.length !== currentBlocks.length) return false;
+      if (validateFinalState && items.length !== currentBlocks.length) return false;
       const oldPositions = new Map(currentBlocks.map((block, index) => [block.key, index] as const));
       reorderBlocks([...currentBlocks].reverse(), oldPositions);
       return true;
@@ -539,48 +570,132 @@ export function mountKeyedRegion<C>({
   };
 
   try {
-    reconcile();
+    runDisposal((attempt) => reconcile(nextItems, attempt));
   } catch (error) {
-    for (const block of blocks.values()) removeBlock(block);
-    blocks.clear();
-    end.parentNode?.removeChild(end);
-    throw error;
+    throwAfterDisposal(error, disposeBlocks);
   }
 
-  const unsubscribe = vnode.source.subscribe((items, context) => {
-    nextItems = items;
-    const operation = readListOperation(context, vnode.stateKey);
-    if (!pending) nextOperation = operation;
-    else if (!nextOperation || !operation) nextOperation = undefined;
-    else if (Array.isArray(nextOperation)) nextOperation.push(operation);
-    else nextOperation = [nextOperation, operation];
-    pending = true;
-    scheduler.enqueue(
-      token,
-      () => {
-        if (!active) return;
-        pending = false;
-        const operations = nextOperation;
-        nextOperation = undefined;
-        const applied = Array.isArray(operations)
-          ? operations.every((operation, index) =>
-              applyOperation(operation, context, index === operations.length - 1)
-            )
-          : operations && applyOperation(operations, context);
-        if (!applied) reconcile(context);
-      },
-      context as C | undefined,
-      (error) => owner.handleError(error)
-    );
+  if (start) register?.({
+    start,
+    end,
+    update(next) {
+      if (nextProject === next.project && nextSource === next.source) return;
+      nextProject = next.project;
+      nextSource = next.source;
+      if (!queued) enqueue();
+    },
   });
 
+  function disposeBlocks() {
+    runDisposal((attempt) => {
+      for (const block of blocks.values()) attempt(() => removeBlock(block));
+      blocks.clear();
+      currentBlocks = [];
+      if (start) start.parentNode?.removeChild(start);
+      end.parentNode?.removeChild(end);
+    });
+  }
+
+  function enqueue() {
+    queued = true;
+    scheduler.enqueue(token, flush, updateContext as C | undefined, (error) => owner.handleError(error));
+  }
+
+  function flush() {
+    queued = false;
+    if (!active) return;
+    if (nextSource !== source) {
+      const replacementSource = nextSource;
+      const items = replacementSource.get();
+      const stop = subscribe(replacementSource);
+      unsubscribe();
+      source = replacementSource;
+      unsubscribe = stop;
+      sourceError = undefined;
+      nextItems = items;
+      nextOperation = undefined;
+      pending = items !== renderedItems && (
+        !renderedItems ||
+        renderedItems.length !== items.length ||
+        items.some((item, index) => !Object.is(item, renderedItems![index]))
+      );
+      if (!pending) renderedItems = items;
+    }
+    if (sourceError) throw sourceError.error;
+    const context = updateContext;
+    updateContext = undefined;
+    const previousBlocks = nextProject === project ? undefined : new Set(currentBlocks);
+    project = nextProject;
+    const operations = operationStart === renderedItems ? nextOperation : undefined;
+    const items = nextItems;
+    const hasDataUpdate = pending;
+    pending = false;
+    nextOperation = undefined;
+    runDisposal((attempt) => {
+      if (hasDataUpdate) {
+        renderedItems = undefined;
+        const applied = Array.isArray(operations)
+          ? operations.every((operation, index) =>
+              applyOperation(operation, items, attempt, context, index === operations.length - 1)
+            )
+          : operations && applyOperation(operations, items, attempt, context);
+        if (!applied) reconcile(items, attempt, context);
+        renderedItems = items;
+      }
+      if (!previousBlocks) return;
+      for (let index = 0; index < currentBlocks.length; index++) {
+        const block = currentBlocks[index]!;
+        if (!previousBlocks.has(block)) continue;
+        const projection = block.projection!;
+        const view = project(projection.live, projection.row);
+        const nodes = Array.isArray(block.nodes) ? block.nodes : [block.nodes];
+        if (reconcileView(projection.view, view, nodes, block.owner)) {
+          projection.view = view;
+          continue;
+        }
+        const replacement = createBlock(block.key, block.controller.get());
+        moveBlockBefore(replacement, firstNode(block.nodes));
+        blocks.set(block.key, replacement);
+        currentBlocks[index] = replacement;
+        attempt(() => removeBlock(block));
+      }
+    });
+  }
+
+  let unsubscribe = () => {};
   owner.addCleanup(() => {
     active = false;
     scheduler.cancel(token);
     unsubscribe();
-    for (const block of blocks.values()) removeBlock(block);
-    blocks.clear();
+    disposeBlocks();
   });
+
+  function subscribe(value: KeyedVNode["source"]) {
+    return subscribeForRender(value, (items, context) => {
+      sourceError = undefined;
+      const previousItems = nextItems;
+      nextItems = items;
+      // A store action can combine several writes and carry only the last operation.
+      const operation = readListOperation(context, vnode.stateKey, previousItems, items);
+      if (!pending) {
+        operationStart = previousItems;
+        nextOperation = operation;
+      }
+      else if (!nextOperation || !operation) nextOperation = undefined;
+      else if (Array.isArray(nextOperation)) nextOperation.push(operation);
+      else nextOperation = [nextOperation, operation];
+      pending = true;
+      updateContext = context;
+      enqueue();
+    }, (error, context) => {
+      sourceError = { error };
+      updateContext = context;
+      nextOperation = undefined;
+      pending = true;
+      enqueue();
+    });
+  }
+  unsubscribe = subscribe(source);
 
   return hydrationCursor;
 }
