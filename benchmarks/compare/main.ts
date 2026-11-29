@@ -5,6 +5,7 @@ import { bind } from "../../src/live.js";
 import { render as renderNexus } from "../../src/render.js";
 import { createNexus } from "nexus-state";
 import { createListHelpers } from "../../src/list.js";
+import { component, createApp, store } from "nexus-dom";
 import { jsx } from "nexus-dom/jsx-runtime";
 import { createElement, Fragment, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -59,10 +60,12 @@ declare global {
         | "keyed static fields"
         | "reactive keyed (1 field)"
         | "reactive keyed (2 fields)"
+        | "component keyed"
         | "React"
         | "Solid"
         | "Preact Signals",
-      count: number
+      count: number,
+      componentCase?: { tracked: boolean; fields: 0 | 1 | 2 }
     ): number;
     disposeMemoryFixture(): void;
   }
@@ -430,7 +433,7 @@ window.runFirstMount = (frameworkName) => {
 
 let disposeMemoryFixture: (() => void) | undefined;
 
-window.mountMemoryFixture = (variant, count) => {
+window.mountMemoryFixture = (variant, count, componentCase) => {
   window.disposeMemoryFixture();
   const items = Array.from({ length: count }, (_, id) => ({
     id,
@@ -438,7 +441,24 @@ window.mountMemoryFixture = (variant, count) => {
   }));
   const host = createHost();
 
-  if (variant === "direct DOM") {
+  if (componentCase) {
+    const model = store({ state: { items, caption: "Rows" } });
+    const Rows = component(({ $, state }) => jsx("section", {
+      "aria-label": componentCase.tracked ? state.caption : "Rows",
+      children: $.items.each((item) => {
+        const current = item.get();
+        return jsx("span", {
+          "data-id": componentCase.fields === 2 ? item.id : current.id,
+          children: componentCase.fields === 0 ? current.label : item.label,
+        });
+      }),
+    }), [model]);
+    const app = createApp(jsx(Rows, {}), host);
+    disposeMemoryFixture = () => {
+      app.dispose();
+      host.remove();
+    };
+  } else if (variant === "direct DOM") {
     const fragment = document.createDocumentFragment();
     for (const item of items) {
       const span = document.createElement("span");
@@ -573,8 +593,9 @@ window.mountMemoryFixture = (variant, count) => {
   }
 
   forceLayout(host);
-  assertEqual(host.children.length, count, `${variant} memory row count`);
-  return host.children.length;
+  const rowCount = componentCase ? host.firstElementChild?.children.length ?? 0 : host.children.length;
+  assertEqual(rowCount, count, `${variant} memory row count`);
+  return rowCount;
 };
 
 window.disposeMemoryFixture = () => {

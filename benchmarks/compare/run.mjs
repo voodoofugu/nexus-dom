@@ -155,6 +155,32 @@ try {
         listeners: dom.jsEventListeners,
       };
     };
+    const measureMemory = async (variant, count, componentCase) => {
+      await page.evaluate(() => window.disposeMemoryFixture());
+      const before = await collectMemory();
+      await page.evaluate(
+        ({ variant, count, componentCase }) => window.mountMemoryFixture(variant, count, componentCase),
+        { variant, count, componentCase }
+      );
+      const mounted = await collectMemory();
+      await page.evaluate(() => window.disposeMemoryFixture());
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          )
+      );
+      const disposed = await collectMemory();
+      return {
+        variant,
+        rows: count,
+        mounted_kib: ((mounted.heap - before.heap) / 1024).toFixed(1),
+        bytes_per_row: ((mounted.heap - before.heap) / count).toFixed(1),
+        retained_kib: ((disposed.heap - before.heap) / 1024).toFixed(1),
+        dom_nodes: mounted.nodes - before.nodes,
+        listeners: mounted.listeners - before.listeners,
+      };
+    };
     const memoryResults = [];
     for (const count of [1_000, 10_000]) {
       for (const variant of [
@@ -167,34 +193,36 @@ try {
         "Solid",
         "Preact Signals",
       ]) {
-        await page.evaluate(() => window.disposeMemoryFixture());
-        const before = await collectMemory();
-        await page.evaluate(
-          ({ variant, count }) => window.mountMemoryFixture(variant, count),
-          { variant, count }
-        );
-        const mounted = await collectMemory();
-        await page.evaluate(() => window.disposeMemoryFixture());
-        await page.evaluate(
-          () =>
-            new Promise((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(resolve))
-            )
-        );
-        const disposed = await collectMemory();
-        memoryResults.push({
-          variant,
-          rows: count,
-          mounted_kib: ((mounted.heap - before.heap) / 1024).toFixed(1),
-          bytes_per_row: ((mounted.heap - before.heap) / count).toFixed(1),
-          retained_kib: ((disposed.heap - before.heap) / 1024).toFixed(1),
-          dom_nodes: mounted.nodes - before.nodes,
-          listeners: mounted.listeners - before.listeners,
-        });
+        memoryResults.push(await measureMemory(variant, count));
       }
     }
     console.log("Heap diagnostics after forced GC:");
     console.table(memoryResults);
+
+    const componentResults = [];
+    for (const count of [1_000, 10_000]) {
+      for (const fields of [0, 1, 2]) {
+        for (let pass = 0; pass < 3; pass++) {
+          const samples = new Map();
+          for (const tracked of pass % 2 ? [true, false] : [false, true]) {
+            samples.set(tracked, await measureMemory("component keyed", count, { tracked, fields }));
+          }
+          const live = samples.get(false);
+          const tracked = samples.get(true);
+          componentResults.push({
+            rows: count,
+            fields,
+            pass: pass + 1,
+            live_b_per_row: live.bytes_per_row,
+            tracked_b_per_row: tracked.bytes_per_row,
+            extra_b_per_row: (Number(tracked.bytes_per_row) - Number(live.bytes_per_row)).toFixed(1),
+            tracked_after_dispose_kib: tracked.retained_kib,
+          });
+        }
+      }
+    }
+    console.log("Keyed lists inside components, with and without a render-time state read:");
+    console.table(componentResults);
   } else if (skipMemory) {
     console.log("Heap diagnostics: skipped by NEXUS_DOM_SKIP_MEMORY.");
   } else {

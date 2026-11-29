@@ -15,16 +15,18 @@
 
 ### About
 
-`nexus-dom` is a UI library for building browser interfaces with JSX and
-TypeScript. Components declare the stores they use, so a toolbar, a list
-and a details panel can share data and actions. Each application owns its
-store instances and cleans up their resources when it is disposed.
+`nexus-dom` combines JSX rendering and shared application state in one
+package. Declare a store once and use its data and actions from any component
+that declares it as a dependency. A toolbar, a list and a details panel can
+share the same store across the component tree. Each app creates its own
+instance of a store on first use and disposes its resources with the app.
+Stores are powered by [`nexus-state`](https://github.com/voodoofugu/nexus-state).
 
-Choose how each part of the interface updates. Read `state` when the component
-needs to recompute its JSX, or use a `$` binding when only a DOM property or a
-piece of text needs to change. You can mix both in the same component. For
-example, a task list can keep each row in place when the order changes and
-update a title directly while the user edits it.
+Read `state` to build JSX with ordinary JavaScript. Use `$` to bind a store
+field directly to text or a DOM property, and `select()` to derive a binding
+from several fields. Both approaches use the same store. For example, a task
+list can preserve its DOM rows when tasks move and update a title in place
+while the user edits it.
 
 The same components can render to HTML on the server. In the browser,
 hydration attaches events and bindings to the existing DOM and restores
@@ -760,6 +762,12 @@ app.hydrate(<App />, "#app");
 > **✦ Note:** Render the same initial tree on the server and client. Lazy-store
 > snapshots must be JSON-safe. The browser receives them in the HTML, so keep
 > credentials and server-only data outside those stores.
+
+> **✦ Note:** If a user edits a form field before hydration, its changed value,
+> checked state or selection survives the first binding write. Hydration
+> leaves the store as it was and does not dispatch an input event. Use the
+> usual `onInput` or `onChange` handler to save edits after hydration. A
+> later change to the bound store field updates the control normally.
 
 If you render multiple roots into one page, give each a distinct server
 `idPrefix`. Use a fresh client app for each root with lazy-store snapshots.
