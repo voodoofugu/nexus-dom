@@ -21,7 +21,6 @@ that declares it as a dependency. A toolbar, a list and a details panel can
 share the same store across the component tree. Each app creates its own
 instance of a store on first use and disposes its resources with the app.
 Stores are powered by [`nexus-state`](https://github.com/voodoofugu/nexus-state).
-See [Nexus-State integration](#nexus-state-integration) for action slices and persistence.
 
 Read `state` to build JSX with ordinary JavaScript. Use `$` to bind a store
 field directly to text or a DOM property, and `select()` to derive a binding
@@ -180,10 +179,10 @@ function SearchInput({ onResize }: { onResize: ResizeObserverCallback }) {
 
 **Description:**
 
-Declares a lazy store. The app creates a Nexus instance when a component
-first uses the descriptor. Components that use the same descriptor in one
-app share that instance. Its resources live until `app.dispose()`, including
-when an individual root is removed.
+Declares a lazy store. The app creates the store when a component first uses
+its descriptor. Components that use the same descriptor in one app share
+that instance. Its resources live until `app.dispose()`, including when
+an individual root is removed.
 
 **Parameters:**
 
@@ -207,7 +206,98 @@ const preferences = store({
 
 > **✦ Note:** Both hooks run on the client. `setup` prepares the first render.
 > `mount` runs after DOM insertion or hydration. Both can return a cleanup.
-> For action slices and persistence, see [Nexus-State integration](#nexus-state-integration).
+
+</div></ul>
+</details>
+
+<details><summary><b><code>createActs</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Defines an action slice using the `nexus-dom` store context. Pass one slice or
+an array of slices to `store({ acts })`. Within an action method, `this`
+contains the actions from all slices in the store.
+Together the slices should define every method in the shared actions type.
+Give each action a unique name. If two slices use the same name, the store
+reports `DUPLICATE_ACTION` with the action name and both slice positions.
+
+**Parameters:**
+
+- `create` receives the same context as inline `acts`, including `get`,
+  `set`, `reset`, `refs`, `list` and `dependencies`.
+
+<br>
+
+**Example:**
+
+```ts
+// counter.acts.ts
+import { createActs } from "nexus-dom";
+
+type CounterState = { count: number };
+type CounterActs = { increment(): void };
+
+export const counterActs = createActs<CounterState, CounterActs>(({ get, set }) => ({
+  increment() {
+    set({ count: get("count") + 1 });
+  },
+}));
+```
+
+```ts
+// counter.store.ts
+import { store } from "nexus-dom";
+import { counterActs } from "./counter.acts.js";
+
+export const counter = store({ state: { count: 0 }, acts: counterActs });
+```
+
+</div></ul>
+</details>
+
+<details><summary><b><code>persist</code></b></summary>
+<br>
+<ul><div>
+
+**Description:**
+
+Restores saved store state and writes later changes to synchronous storage.
+Call it from `store({ mount })` to restore values after the first render or
+hydration. Return its cleanup so `app.dispose()` stops persistence.
+
+**Parameters:**
+
+- `nexus` is the store instance passed to `mount`.
+- `options.key` is the storage key.
+- `options.include` selects state fields. Omit it to save the whole state.
+- `options.storage` defaults to `localStorage` when available. You can pass
+  `sessionStorage` or a synchronous adapter with `getItem`, `setItem` and
+  `removeItem`.
+- `options.version` and `options.migrate` let you update older saved state.
+- `options.debounce` groups writes within a delay in milliseconds. Cleanup
+  and `pagehide` flush a pending write.
+- `options.onError` receives storage and JSON errors.
+
+<br>
+
+**Example:**
+
+```ts
+import { persist, store } from "nexus-dom";
+
+const preferences = store({
+  state: { compact: false, filter: "" },
+  mount({ nexus }) {
+    return persist(nexus, { key: "app-preferences", include: ["compact"] });
+  },
+});
+```
+
+> **✦ Note:** The store starts with its declared state or its SSR snapshot.
+> Saved values are applied when the first component using the store mounts.
+> The restore carries `source: "storage"` in its update context.
 
 </div></ul>
 </details>
@@ -679,102 +769,6 @@ again with current state.
 > **✦ Note:** The boundary handles initial render and scheduled rendering
 > updates, including failures in `.map()` and `select()` bindings used by
 > the subtree. Handle event-handler and asynchronous errors at the call site.
-
-</div></ul>
-</details>
-
-<a id="nexus-state-integration"></a>
-
-###### **— NEXUS-STATE INTEGRATION —**
-
-<details><summary><b><code>createActs</code></b></summary>
-<br>
-<ul><div>
-
-**Description:**
-
-Defines an action slice using the `nexus-dom` store context. Pass one slice or
-an array of slices to `store({ acts })`. Within an action method, `this`
-contains the actions from all slices in the store.
-Together the slices should define every method in the shared actions type.
-Give each action a unique name. If two slices use the same name, the store
-reports `DUPLICATE_ACTION` with the action name and both slice positions.
-
-**Parameters:**
-
-- `create` receives the same context as inline `acts`, including `get`,
-  `set`, `reset`, `refs`, `list` and `dependencies`.
-
-<br>
-
-**Example:**
-
-```ts
-// counter.acts.ts
-import { createActs } from "nexus-dom";
-
-type CounterState = { count: number };
-type CounterActs = { increment(): void };
-
-export const counterActs = createActs<CounterState, CounterActs>(({ get, set }) => ({
-  increment() {
-    set({ count: get("count") + 1 });
-  },
-}));
-```
-
-```ts
-// counter.store.ts
-import { store } from "nexus-dom";
-import { counterActs } from "./counter.acts.js";
-
-export const counter = store({ state: { count: 0 }, acts: counterActs });
-```
-
-</div></ul>
-</details>
-
-<details><summary><b><code>persist</code></b></summary>
-<br>
-<ul><div>
-
-**Description:**
-
-Restores saved store state and writes later changes to synchronous storage.
-Call it from `store({ mount })` to restore values after the first render or
-hydration. Return its cleanup so `app.dispose()` stops persistence.
-
-**Parameters:**
-
-- `nexus` is the store instance passed to `mount`.
-- `options.key` is the storage key.
-- `options.include` selects state fields. Omit it to save the whole state.
-- `options.storage` defaults to `localStorage` when available. You can pass
-  `sessionStorage` or a synchronous adapter with `getItem`, `setItem` and
-  `removeItem`.
-- `options.version` and `options.migrate` let you update older saved state.
-- `options.debounce` groups writes within a delay in milliseconds. Cleanup
-  and `pagehide` flush a pending write.
-- `options.onError` receives storage and JSON errors.
-
-<br>
-
-**Example:**
-
-```ts
-import { persist, store } from "nexus-dom";
-
-const preferences = store({
-  state: { compact: false, filter: "" },
-  mount({ nexus }) {
-    return persist(nexus, { key: "app-preferences", include: ["compact"] });
-  },
-});
-```
-
-> **✦ Note:** The store starts with its declared state or its SSR snapshot.
-> Saved values are applied when the first component using the store mounts.
-> The restore carries `source: "storage"` in its update context.
 
 </div></ul>
 </details>
