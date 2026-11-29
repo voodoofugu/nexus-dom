@@ -1,16 +1,16 @@
-import { signal, type Signal } from "@preact/signals";
+import { batch as batchSignals, signal, type Signal } from "@preact/signals";
 import { For, createSignal, flush as flushSolid } from "solid-js";
 import { insert, render as renderSolid } from "@solidjs/web";
 import { bind } from "../../src/live.js";
 import { render as renderNexus } from "../../src/render.js";
 import { createNexus } from "nexus-state";
-import { createListHelpers } from "../../src/list.js";
 import { component, createApp, store } from "nexus-dom";
 import { jsx } from "nexus-dom/jsx-runtime";
 import { createElement, Fragment, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { h, options, render as renderPreact } from "preact";
+import { validateAttributeFixture } from "./attributes.js";
 
 interface Item {
   id: number;
@@ -20,6 +20,7 @@ interface Item {
 interface Fixture {
   readonly host: HTMLElement;
   replaceMiddle(version: number): void;
+  refresh(items: Item[]): void;
   moveAdjacent(): void;
   moveLastToFirst(): void;
   reverse(): void;
@@ -44,15 +45,26 @@ interface ComparisonReport {
   userAgent: string;
   rows: number;
   supportsMoveBefore: boolean;
-  correctness: Array<{ framework: string; focusPreserved: boolean }>;
+  correctness: Array<{
+    framework: string;
+    focusAfterAdjacentMove: boolean;
+    focusAfterLastToFirst: boolean;
+    focusAfterReverse: boolean;
+  }>;
   measurements: Measurement[];
   mountDiagnostics: Measurement[];
+}
+
+interface ComponentMemoryCase {
+  tracked: boolean;
+  fields: 0 | 1 | 2 | "attribute";
 }
 
 declare global {
   interface Window {
     runRendererComparison(): ComparisonReport;
     runFirstMount(frameworkName: string): number;
+    validateAttributeWorkload(): void;
     mountMemoryFixture(
       variant:
         | "direct DOM"
@@ -65,7 +77,7 @@ declare global {
         | "Solid"
         | "Preact Signals",
       count: number,
-      componentCase?: { tracked: boolean; fields: 0 | 1 | 2 }
+      componentCase?: ComponentMemoryCase
     ): number;
     disposeMemoryFixture(): void;
   }
@@ -76,8 +88,12 @@ const initial = Array.from({ length: rows }, (_, id) => ({
   id,
   label: `Row ${id}`,
 }));
+const refreshes = ["A", "B"].map((version) =>
+  initial.map((item) => ({ ...item, label: `Row ${item.id} refresh ${version}` }))
+);
 const fixtures = document.querySelector("#fixtures")!;
 const output = document.querySelector("#results")!;
+window.validateAttributeWorkload = () => validateAttributeFixture(fixtures);
 
 const createHost = () => {
   const host = document.createElement("div");
@@ -105,23 +121,46 @@ const permutations = <T,>(values: readonly T[]): T[][] =>
         )
       );
 
+type ListActions = Omit<Fixture, "host" | "dispose">;
+const itemsStore = store({
+  state: { items: initial },
+  acts: ({ get, list, set }) => ({
+    replaceMiddle(version: number) {
+      const item = get("items")[500]!;
+      list("items").replace(500, { ...item, label: `Row ${version}` });
+    },
+    refresh(items: Item[]) {
+      set({ items });
+    },
+    moveAdjacent() {
+      list("items").move(499, 500);
+    },
+    moveLastToFirst() {
+      list("items").move(rows - 1, 0);
+    },
+    reverse() {
+      list("items").reverse();
+    },
+  }),
+});
+
+const NexusRows = component(({ $, acts }, { connect }: {
+  connect(actions: ListActions): void;
+}) => {
+  connect(acts);
+  return $.items.each((item) => {
+    const { id } = item.get();
+    return jsx("span", { "data-id": id, tabIndex: id === 500 ? 0 : undefined, children: item.label });
+  });
+}, [itemsStore]);
+
 const createNexusFixture = (): Fixture => {
-  const nexus = createNexus({ state: { items: initial } });
-  const $ = bind(nexus);
-  const { list } = createListHelpers(nexus.get, nexus.set);
   const host = createHost();
-  const root = renderNexus(
-    $.items.each(
-      ($item) =>
-        jsx("span", {
-          "data-id": $item.id.get(),
-          tabIndex: $item.id.get() === 500 ? 0 : undefined,
-          children: $item.label,
-        })
-    ),
-    host,
-    { schedule: "manual" }
-  );
+  const app = createApp();
+  let actions!: ListActions;
+  const connect = (next: ListActions) => { actions = next; };
+  const root = app.render(jsx(NexusRows, { connect }), host, { schedule: "manual" });
+  forceLayout(host);
 
   const flush = () => {
     root.flush();
@@ -131,24 +170,27 @@ const createNexusFixture = (): Fixture => {
   return {
     host,
     replaceMiddle(version) {
-      const item = nexus.get("items")[500]!;
-      list("items").replace(500, { ...item, label: `Row ${version}` });
+      actions.replaceMiddle(version);
+      flush();
+    },
+    refresh(items) {
+      actions.refresh(items);
       flush();
     },
     moveAdjacent() {
-      list("items").move(499, 500);
+      actions.moveAdjacent();
       flush();
     },
     moveLastToFirst() {
-      list("items").move(rows - 1, 0);
+      actions.moveLastToFirst();
       flush();
     },
     reverse() {
-      list("items").reverse();
+      actions.reverse();
       flush();
     },
     dispose() {
-      root.dispose();
+      app.dispose();
       host.remove();
     },
   };
@@ -237,7 +279,7 @@ const mountVariants: MountVariant[] = [
 const createReactFixture = (): Fixture => {
   const host = createHost();
   const root = createRoot(host);
-  let current = initial.map((item) => ({ ...item }));
+  let current = initial;
   let setItems!: (items: Item[]) => void;
 
   function Rows() {
@@ -275,6 +317,7 @@ const createReactFixture = (): Fixture => {
       next[500] = { ...next[500]!, label: `Row ${version}` };
       update(next);
     },
+    refresh: update,
     moveAdjacent() {
       update(move(current, 499, 500));
     },
@@ -298,38 +341,51 @@ interface SignalItem {
 
 const createPreactFixture = (): Fixture => {
   const previousDebounce = options.debounceRendering;
+  const previousSchedule = options.requestAnimationFrame;
+  const pending: Array<() => void> = [];
   options.debounceRendering = (callback) => callback();
+  options.requestAnimationFrame = (callback) => { pending.push(callback); };
   const host = createHost();
   const order = signal<SignalItem[]>(
     initial.map((item) => ({ id: item.id, label: signal(item.label) }))
   );
 
-  function Row({ item }: { item: SignalItem }) {
-    return h(
-      "span",
-      { "data-id": item.id, tabIndex: item.id === 500 ? 0 : undefined },
-      item.label.value
-    );
-  }
-
   function Rows() {
     return order.value.map((item) =>
-      h(Row, { key: item.id, item })
+      h("span", {
+        key: item.id,
+        "data-id": item.id,
+        tabIndex: item.id === 500 ? 0 : undefined,
+      }, item.label)
     );
   }
 
+  const flush = () => {
+    // Preact Signals schedules direct text writes independently of component updates.
+    for (const callback of pending) callback();
+    pending.length = 0;
+    forceLayout(host);
+  };
+
   renderPreact(h(Rows, {}), host);
-  forceLayout(host);
+  flush();
   const updateOrder = (next: SignalItem[]) => {
     order.value = next;
-    forceLayout(host);
+    flush();
   };
 
   return {
     host,
     replaceMiddle(version) {
       order.value[500]!.label.value = `Row ${version}`;
-      forceLayout(host);
+      flush();
+    },
+    refresh(items) {
+      const current = order.peek();
+      batchSignals(() => items.forEach((item, index) => {
+        current[index]!.label.value = item.label;
+      }));
+      flush();
     },
     moveAdjacent() {
       updateOrder(move(order.value, 499, 500));
@@ -344,6 +400,8 @@ const createPreactFixture = (): Fixture => {
       renderPreact(null, host);
       if (previousDebounce) options.debounceRendering = previousDebounce;
       else delete options.debounceRendering;
+      if (previousSchedule) options.requestAnimationFrame = previousSchedule;
+      else delete options.requestAnimationFrame;
       host.remove();
     },
   };
@@ -390,6 +448,12 @@ const createSolidFixture = (): Fixture => {
     host,
     replaceMiddle(version) {
       order()[500]!.setLabel(`Row ${version}`);
+      flushSolid();
+      forceLayout(host);
+    },
+    refresh(items) {
+      const current = order();
+      items.forEach((item, index) => current[index]!.setLabel(item.label));
       flushSolid();
       forceLayout(host);
     },
@@ -448,8 +512,10 @@ window.mountMemoryFixture = (variant, count, componentCase) => {
       children: $.items.each((item) => {
         const current = item.get();
         return jsx("span", {
-          "data-id": componentCase.fields === 2 ? item.id : current.id,
-          children: componentCase.fields === 0 ? current.label : item.label,
+          "data-id": componentCase.fields === 2 || componentCase.fields === "attribute"
+            ? item.id : current.id,
+          children: componentCase.fields === 1 || componentCase.fields === 2
+            ? item.label : current.label,
         });
       }),
     }), [model]);
@@ -577,11 +643,10 @@ window.mountMemoryFixture = (variant, count, componentCase) => {
       label: signal(item.label),
     }));
     const order = signal(signalItems);
-    function Row({ item }: { item: SignalItem }) {
-      return h("span", { "data-id": item.id }, item.label.value);
-    }
     function Rows() {
-      return order.value.map((item) => h(Row, { key: item.id, item }));
+      return order.value.map((item) =>
+        h("span", { key: item.id, "data-id": item.id }, item.label)
+      );
     }
     renderPreact(h(Rows, {}), host);
     disposeMemoryFixture = () => {
@@ -612,12 +677,21 @@ function assertEqual(actual: unknown, expected: unknown, message: string) {
 function validateFramework(framework: Framework) {
   const fixture = framework.create();
   try {
-    assertEqual(
-      fixture.host.children.length,
-      rows,
-      `${framework.name} initial row count`
-    );
-    const middle = fixture.host.children[500];
+    const nodes = Array.from(fixture.host.children);
+    const textNodes = nodes.map((node) => node.firstChild);
+    const assertRows = (items: readonly Item[], scenario: string) => {
+      const label = `${framework.name} ${scenario}`;
+      assertEqual(fixture.host.children.length, items.length, `${label} row count`);
+      items.forEach(({ id, label: text }, index) => {
+        const node = fixture.host.children[index];
+        assertEqual(node, nodes[id], `${label} row ${id} identity and position`);
+        assertEqual(node?.getAttribute("data-id"), String(id), `${label} row ID`);
+        assertEqual(node?.textContent, text, `${label} row ${id} text`);
+        assertEqual(node?.firstChild, textNodes[id], `${label} row ${id} text node identity`);
+      });
+    };
+    assertRows(initial, "initial mount");
+    const middle = nodes[500];
     if (!(middle instanceof HTMLElement)) {
       throw new Error(`${framework.name} middle row is not an HTMLElement.`);
     }
@@ -628,41 +702,38 @@ function validateFramework(framework: Framework) {
       `${framework.name} initial row focus`
     );
     fixture.replaceMiddle(10_001);
-    assertEqual(
-      fixture.host.children[500],
-      middle,
-      `${framework.name} row identity after replacement`
-    );
-    assertEqual(
-      fixture.host.children[500]?.textContent,
-      "Row 10001",
-      `${framework.name} replaced row text`
-    );
+    const updated = [...initial];
+    updated[500] = { id: 500, label: "Row 10001" };
+    assertRows(updated, "single-row replacement");
+    assertEqual(document.activeElement, middle, `${framework.name} focus after single-row replacement`);
+
+    fixture.refresh(refreshes[0]!);
+    assertRows(refreshes[0]!, "same-order refresh");
+    assertEqual(document.activeElement, middle, `${framework.name} focus after same-order refresh`);
+
     fixture.moveAdjacent();
-    assertEqual(
-      (fixture.host.children[499] as HTMLElement | undefined)?.dataset.id,
-      "500",
-      `${framework.name} adjacent move`
-    );
+    const adjacent = move(refreshes[0]!, 499, 500);
+    assertRows(adjacent, "adjacent move");
+    const focusAfterAdjacentMove = document.activeElement === middle;
+
+    middle.focus();
     fixture.moveLastToFirst();
-    assertEqual(
-      (fixture.host.firstElementChild as HTMLElement | null)?.dataset.id,
-      "999",
-      `${framework.name} last-to-first move`
-    );
-    const firstBeforeReverse = fixture.host.firstElementChild;
+    const lastToFirst = move(adjacent, rows - 1, 0);
+    assertRows(lastToFirst, "last-to-first move");
+    const focusAfterLastToFirst = document.activeElement === middle;
+
+    middle.focus();
     fixture.reverse();
-    assertEqual(
-      fixture.host.lastElementChild,
-      firstBeforeReverse,
-      `${framework.name} reverse identity`
-    );
+    assertRows(lastToFirst.reverse(), "reverse");
     return {
       framework: framework.name,
-      focusPreserved: document.activeElement === middle,
+      focusAfterAdjacentMove,
+      focusAfterLastToFirst,
+      focusAfterReverse: document.activeElement === middle,
     };
   } finally {
     fixture.dispose();
+    assertEqual(fixture.host.childElementCount, 0, `${framework.name} disposal row count`);
   }
 }
 
@@ -752,6 +823,9 @@ window.runRendererComparison = () => {
       mountMeasurements.get(framework)!,
       measureUpdate(framework, "replace one row", 80, (fixture, version) =>
         fixture.replaceMiddle(version)
+      ),
+      measureUpdate(framework, "refresh 1,000 labels", 40, (fixture, version) =>
+        fixture.refresh(refreshes[version % refreshes.length]!)
       ),
       measureUpdate(framework, "adjacent move", 60, (fixture) =>
         fixture.moveAdjacent()

@@ -75,7 +75,7 @@ try {
     for (const frameworkName of order) {
       const coldPage = await browser.newPage();
       await configurePage(coldPage);
-      await coldPage.goto(url, { waitUntil: "networkidle", timeout: 30_000 });
+      await coldPage.goto(url, { waitUntil: "load", timeout: 30_000 });
       const duration = await coldPage.evaluate(
         (name) => window.runFirstMount(name),
         frameworkName
@@ -110,7 +110,7 @@ try {
   await configurePage(page);
   page.on("console", (message) => console.error(`[browser] ${message.text()}`));
   page.on("pageerror", (error) => console.error(`[browser] ${error.message}`));
-  await page.goto(url, { waitUntil: "networkidle", timeout: 30_000 });
+  await page.goto(url, { waitUntil: "load", timeout: 30_000 });
   const report = await page.evaluate(() => window.runRendererComparison());
 
   console.log(`Browser: ${report.userAgent}`);
@@ -182,26 +182,44 @@ try {
       };
     };
     const memoryResults = [];
+    const memoryVariants = [
+      "direct DOM",
+      "static JSX",
+      "keyed static fields",
+      "reactive keyed (1 field)",
+      "reactive keyed (2 fields)",
+      "React",
+      "Solid",
+      "Preact Signals",
+    ];
     for (const count of [1_000, 10_000]) {
-      for (const variant of [
-        "direct DOM",
-        "static JSX",
-        "keyed static fields",
-        "reactive keyed (1 field)",
-        "reactive keyed (2 fields)",
-        "React",
-        "Solid",
-        "Preact Signals",
-      ]) {
-        memoryResults.push(await measureMemory(variant, count));
+      const samples = new Map(memoryVariants.map((variant) => [variant, []]));
+      for (let pass = 0; pass < 3; pass++) {
+        const offset = pass * 3;
+        const order = [...memoryVariants.slice(offset), ...memoryVariants.slice(0, offset)];
+        for (const variant of order) samples.get(variant).push(await measureMemory(variant, count));
+      }
+      for (const [variant, passes] of samples) {
+        const median = (key) =>
+          passes.map((pass) => pass[key]).sort((a, b) => Number(a) - Number(b))[1];
+        memoryResults.push({
+          variant,
+          rows: count,
+          passes: passes.length,
+          mounted_kib: median("mounted_kib"),
+          bytes_per_row: median("bytes_per_row"),
+          retained_kib: median("retained_kib"),
+          dom_nodes: median("dom_nodes"),
+          listeners: median("listeners"),
+        });
       }
     }
-    console.log("Heap diagnostics after forced GC:");
+    console.log("Heap diagnostics after forced GC, median of three passes:");
     console.table(memoryResults);
 
     const componentResults = [];
     for (const count of [1_000, 10_000]) {
-      for (const fields of [0, 1, 2]) {
+      for (const fields of [0, 1, "attribute", 2]) {
         for (let pass = 0; pass < 3; pass++) {
           const samples = new Map();
           for (const tracked of pass % 2 ? [true, false] : [false, true]) {
@@ -228,6 +246,8 @@ try {
   } else {
     console.log("Heap diagnostics: skipped (requires Chromium CDP).");
   }
+  await page.evaluate(() => window.validateAttributeWorkload());
+  console.log("10,000-row attribute workload: values, identity, focus, draft and disposal passed.");
 } finally {
   await browser?.close();
   server?.httpServer.close();
