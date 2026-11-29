@@ -1,23 +1,23 @@
 export const LIVE_VALUE: unique symbol = Symbol.for(
-  "nexus-dom.live-value"
+  "nexus-dom.live-value",
 ) as typeof LIVE_VALUE;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***EqualityFn***:
  * compares two derived values to decide whether subscribers need an update.
  */
 export type EqualityFn<T> = (previous: T, next: T) => boolean;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***LiveListener***:
  * receives a new live value and its optional update context.
  */
 export type LiveListener<T, C = unknown> = (value: T, context?: C) => void;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***LiveValue***:
  * exposes a reactive value for JSX text, properties and structural regions.
  * @description
@@ -35,7 +35,7 @@ export interface LiveValue<T, C = unknown> {
   subscribe(listener: LiveListener<T, C>): () => void;
   map<U>(project: (value: T) => U, isEqual?: EqualityFn<U>): LiveValue<U, C>;
   /**---
-   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
    * ### ***if***:
    * retains the active branch while the source truthiness stays the same.
    * @param truthy content to mount for a truthy value.
@@ -48,7 +48,7 @@ export interface LiveValue<T, C = unknown> {
    */
   if(truthy: Renderable, fallback?: Renderable): DynamicVNode;
   /**---
-   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
    * ### ***branch***:
    * builds a local JSX branch from a live value.
    * @param project receives the current value and returns JSX.
@@ -58,10 +58,10 @@ export interface LiveValue<T, C = unknown> {
    */
   branch(
     project: (value: T) => Renderable,
-    options?: { key?: (value: T) => unknown }
+    options?: { key?: (value: T) => unknown },
   ): DynamicVNode;
   /**---
-   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+   * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
    * ### ***each***:
    * renders a live array as individually owned rows.
    * @param project receives the live item and a row context with a generated `id`.
@@ -78,7 +78,7 @@ export interface LiveValue<T, C = unknown> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***LiveItem***:
  * exposes an item and its live fields inside a keyed row.
  * @description
@@ -100,7 +100,7 @@ export type LiveItem<T, C = unknown> = LiveValue<T, C> & {
     : Record<never, never>);
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***LiveRowContext***:
  * provides the generated DOM ID of an `.each()` row.
  */
@@ -110,7 +110,7 @@ export interface LiveRowContext {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***NexusSource***:
  * defines the store methods a Nexus DOM binding uses for reads and subscriptions.
  */
@@ -118,12 +118,12 @@ export interface NexusSource<S extends object, C = unknown> {
   get(): S;
   subscribe(
     listener: (state: S, context?: C) => void,
-    dependencies: ["*"] | (keyof S)[]
+    dependencies: ["*"] | (keyof S)[],
   ): () => void;
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***BoundState***:
  * exposes stable live bindings for store fields.
  */
@@ -132,7 +132,7 @@ export type BoundState<S extends object, C = unknown> = {
 };
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***Select***:
  * derives a live binding from the store fields read by a callback.
  * @description
@@ -168,7 +168,7 @@ export interface FragmentVNode {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***DynamicVNode***:
  * describes a live branch returned by `LiveValue.if` or `LiveValue.branch`.
  */
@@ -180,7 +180,7 @@ export interface DynamicVNode {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***TrackedViewVNode***:
  * describes a branch rendered from tracked store reads.
  */
@@ -193,7 +193,7 @@ export interface TrackedViewVNode {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***StoreViewVNode***:
  * describes a component awaiting resolution of its declared stores.
  */
@@ -202,7 +202,10 @@ export interface StoreViewVNode {
   readonly dependencies: readonly unknown[];
   readonly registry?: ReadonlyMap<string, readonly unknown[]>;
   readonly input: Record<string, unknown>;
-  readonly render: (scope: unknown, input: Record<string, unknown>) => Renderable;
+  readonly render: (
+    scope: unknown,
+    input: Record<string, unknown>,
+  ) => Renderable;
   readonly getId: () => string;
 }
 
@@ -219,7 +222,7 @@ export interface StoreSnapshot {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***KeyedVNode***:
  * describes a keyed collection returned by `LiveValue.each`.
  */
@@ -227,11 +230,14 @@ export interface KeyedVNode {
   readonly kind: "keyed";
   readonly source: LiveValue<readonly unknown[], unknown>;
   readonly stateKey?: PropertyKey;
-  readonly project: (item: LiveItem<unknown, unknown>, row: LiveRowContext) => Renderable;
+  readonly project: (
+    item: LiveItem<unknown, unknown>,
+    row: LiveRowContext,
+  ) => Renderable;
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ErrorBoundaryFallback***:
  * supplies recovery JSX or a callback that receives the render error and reset function.
  */
@@ -240,7 +246,7 @@ export type ErrorBoundaryFallback =
   | ((error: unknown, reset: () => void) => Renderable);
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***ErrorBoundaryVNode***:
  * describes the region managed by an error boundary.
  */
@@ -251,7 +257,7 @@ export interface ErrorBoundaryVNode {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***VNode***:
  * describes a JSX element, component or renderer-owned region.
  */
@@ -266,7 +272,7 @@ export type VNode =
   | KeyedVNode;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***Renderable***:
  * represents content that can be mounted or serialized by Nexus DOM.
  */
@@ -282,16 +288,16 @@ export type Renderable =
   | readonly Renderable[];
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***Component***:
  * accepts JSX props and returns renderable content.
  */
 export type Component<P extends object = Record<string, unknown>> = (
-  props: P & { children?: Renderable }
+  props: P & { children?: Renderable },
 ) => Renderable;
 
 export const FRAGMENT: unique symbol = Symbol.for(
-  "nexus-dom.fragment"
+  "nexus-dom.fragment",
 ) as typeof FRAGMENT;
 
 export type FragmentType = typeof FRAGMENT;
@@ -299,7 +305,7 @@ export type FragmentType = typeof FRAGMENT;
 export type JSXType = string | FragmentType | Component<any>;
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***CommitEvent***:
  * reports how many jobs a render batch applied and their update contexts.
  */
@@ -309,7 +315,7 @@ export interface CommitEvent<C = unknown> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***RendererOptions***:
  * configures update scheduling, diagnostics and component IDs.
  * @example
@@ -331,7 +337,7 @@ export interface RendererOptions<C = unknown> {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***MountedRoot***:
  * provides the disposal handle for one mounted or hydrated root.
  */
@@ -340,7 +346,7 @@ export interface MountedRoot {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***RenderRoot***:
  * provides disposal and immediate flushing for a root returned by `render` or `hydrate`.
  */
@@ -350,7 +356,7 @@ export interface RenderRoot extends MountedRoot {
 }
 
 /**---
- * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.svg)
+ * ## ![logo](https://raw.githubusercontent.com/voodoofugu/nexus-dom/main/src/assets/nexus-dom-logo.png)
  * ### ***DOMRenderer***:
  * provides mount, hydration and a shared flush function for an independent renderer.
  */
