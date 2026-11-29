@@ -419,9 +419,10 @@ component stays mounted when the branch updates.
 
 **Description:**
 
-Renders one row per item in a reactive array. The renderer uses each key
-to keep the same row when an item moves. Updating an item under the same
-key updates its live fields in place. Removing a key disposes its row.
+A shorthand for rendering a reactive array. With `.render(items => items.map(...))`,
+the array is rendered as one branch. With `.each()`, each row has its own
+key and lifecycle. Moving an item keeps its row, updating an item under the
+same key updates its live fields, and removing a key disposes its row.
 
 **Parameters:**
 
