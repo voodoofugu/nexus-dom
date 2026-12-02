@@ -1,6 +1,6 @@
 # nexus-dom project notes
 
-Status: `1.0.0` is published. `1.0.1` adds the documentation site and is ready for release checks.
+Status: `1.0.1` is published, with the documentation site live on GitHub Pages.
 
 ## Scope
 
