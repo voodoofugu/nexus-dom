@@ -1,6 +1,6 @@
 # nexus-dom project notes
 
-Status: the implementation for `1.0.0` is ready for its first npm release.
+Status: `1.0.0` is published. `1.0.1` adds the documentation site and is ready for release checks.
 
 ## Scope
 
@@ -259,6 +259,10 @@ received from the client as untrusted.
 ## Development
 
 Run `npm run dev` from a checkout to open the issue-triage playground.
+Run `npm run site` for the documentation site. It renders README sections and
+public JSDoc without a separate copy of the API text. `site:check` and
+`site:build` are part of `npm run check`; `site:preview`, `site:deploy`,
+`site:deploy:watch` and `site:open` follow the other library sites.
 
 <details><summary><b>Build and browser checks</b></summary>
 <br>

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1
+
+- Add a documentation site generated from the README and public JSDoc, with API navigation, search and theme controls.
+- Link the documentation from the README and add site build, check, preview and deployment commands.
+
 ## 1.0.0
 
 First public release.

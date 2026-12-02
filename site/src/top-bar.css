@@ -1,0 +1,131 @@
+/*
+ * Shared documentation shell: keep structural changes aligned with
+ * morphing-scroll and styled-atom; each site retains its own accent and content.
+ */
+.top-bar {
+  position: relative;
+  z-index: 20;
+  border-bottom: 1px solid color-mix(in srgb, var(--line-soft) 55%, transparent);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  backdrop-filter: blur(16px) saturate(1.06);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+.docs[data-scrolled] > .top-bar {
+  border-bottom-color: var(--line-soft);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+.top-bar-inner {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  width: 100%;
+  max-width: 1180px;
+  min-height: 58px;
+  margin: 0 auto;
+  padding: 8px 24px;
+}
+
+.top-brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.top-mark {
+  width: 26px;
+  height: 26px;
+  background: var(--accent);
+  -webkit-mask: var(--mark) center / contain no-repeat;
+  mask: var(--mark) center / contain no-repeat;
+}
+
+.top-version {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--ink-faint);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 6px;
+}
+
+.top-theme {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-column: 3;
+  justify-self: end;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  cursor: grab;
+  padding: 2px;
+  touch-action: none;
+  user-select: none;
+  width: 186px;
+}
+
+.top-theme[data-dragging="true"] {
+  cursor: grabbing;
+}
+
+.top-theme button {
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-faint);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  min-height: 24px;
+  padding: 3px 8px;
+  text-transform: uppercase;
+}
+
+.top-theme button:hover {
+  color: var(--ink);
+}
+
+.top-theme button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: inset 0 0 0 1px var(--accent-ink);
+}
+
+@media (max-width: 860px) {
+  .top-bar-inner {
+    grid-template-columns: 1fr auto;
+    padding: 8px 16px;
+  }
+
+  .top-theme {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 640px) {
+  .top-bar-inner {
+    padding-inline: 12px;
+  }
+
+  .top-version {
+    display: none;
+  }
+
+  .top-theme button {
+    padding-inline: 6px;
+  }
+}

@@ -1,0 +1,104 @@
+/*
+ * Общее у дашборда и документации: токены темы, основа страницы и подсветка
+ * кода. Каждая страница подключает этот файл первым, а своё — поверх.
+ */
+
+/*
+ * Цвета живут в токенах, и у каждого обе темы записаны рядом: `light-dark`
+ * берёт ту, что сейчас в силе. Раньше тёмный список лежал отдельной копией —
+ * дважды, для системной настройки и для переключателя, — и стоило добавить
+ * токен, как в копиях его недоставало.
+ *
+ * Чем считать «сейчас», решает `color-scheme`: по умолчанию слово за
+ * системой, а переключатель ставит на корень `data-theme`, и тогда за ним.
+ */
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#fbf5f7, #191116);
+  --panel: light-dark(#fffafb, #20171d);
+  --card: light-dark(#ffffff, #2a1e26);
+  --card-soft: light-dark(#fdf6f8, #32232d);
+  --ink: light-dark(#2b1d25, #f8edf1);
+  --ink-soft: light-dark(#735b68, #c3aab6);
+  --ink-faint: light-dark(#9c8591, #927b87);
+  --ink-faint-soft: light-dark(#d1bdc6, #69535f);
+  --line: light-dark(#eadce3, #48343e);
+  --line-soft: light-dark(#f0e4e9, #382a32);
+  --accent: light-dark(#c7355c, #ff819f);
+  --accent-soft: light-dark(#fce8ee, #422432);
+  --accent-ink: light-dark(#a82248, #ffb5c8);
+  --code-bg: light-dark(#2b1d25, #110b0f);
+  --code-ink: light-dark(#fff1f5, #f5e6ec);
+  --grid: light-dark(rgba(43, 29, 37, 0.05), rgba(255, 255, 255, 0.05));
+  --shadow: light-dark(rgba(53, 26, 39, 0.13), rgba(0, 0, 0, 0.45));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--ink);
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  line-height: 1.35;
+}
+
+body {
+  margin: 0;
+}
+
+/*
+ * Подсветка кода: фон у панелей тёмный в обеих темах, поэтому цвета одни.
+ * Панель кода есть у дашборда и у документации.
+ */
+:is(.code-panel, .doc-body, .doc-demo) .token.comment {
+  color: #6f807c;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.tag,
+:is(.code-panel, .doc-body, .doc-demo) .token.keyword,
+:is(.code-panel, .doc-body, .doc-demo) .token.selector {
+  color: #82b1ff;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.attr-name,
+:is(.code-panel, .doc-body, .doc-demo) .token.property {
+  color: #a5d6a7;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.attr-value,
+:is(.code-panel, .doc-body, .doc-demo) .token.string {
+  color: #ffd79a;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.number,
+:is(.code-panel, .doc-body, .doc-demo) .token.unit,
+:is(.code-panel, .doc-body, .doc-demo) .token.boolean {
+  color: #ffab91;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.function {
+  color: #c792ea;
+}
+
+:is(.code-panel, .doc-body, .doc-demo) .token.punctuation,
+:is(.code-panel, .doc-body, .doc-demo) .token.operator {
+  color: #93a29e;
+}

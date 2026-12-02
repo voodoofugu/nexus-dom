@@ -2,6 +2,7 @@ node_modules
 dist
 /publish/
 example-dist
+site/dist
 benchmark-dist
 coverage
 .DS_Store

@@ -32,6 +32,10 @@ The same components can render to HTML on the server. In the browser,
 hydration attaches events and bindings to the existing DOM and restores
 store state from the server.
 
+The [documentation site](https://voodoofugu.github.io/nexus-dom/) presents
+this README with searchable API navigation and descriptions from the public
+types. This README remains the source of truth.
+
 <h2></h2>
 
 ### Installation
