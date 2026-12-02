@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const directory = await mkdtemp(join(tmpdir(), "nexus-dom-package-"));
+const packageSource = process.argv.includes("--staged")
+  ? fileURLToPath(new URL("../publish/", import.meta.url))
+  : fileURLToPath(new URL("../", import.meta.url));
 const tsc = fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url));
 const source = String.raw`
 import { component, componentScope, createActs, createApp, store } from "nexus-dom";
@@ -67,14 +70,16 @@ if (!/^<ul><li id="nxs-[A-Za-z0-9]{7}">Draft<\/li><\/ul>$/.test(list)) {
 `;
 
 try {
-  const packed = execFileSync("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", directory], {
-    encoding: "utf8",
-  });
+  const packed = execFileSync(
+    "npm",
+    ["pack", "--ignore-scripts", "--json", "--pack-destination", directory],
+    { cwd: packageSource, encoding: "utf8" }
+  );
   const [{ filename, files }] = JSON.parse(packed);
   if (files.some(({ path }) => /^dist\/(?:esm|cjs|types|types-cjs)\/core\./.test(path))) {
     throw new Error("Unexpected core entry in the package tarball");
   }
-  for (const required of ["LICENSE", "CHANGELOG.md"]) {
+  for (const required of ["README.md", "LICENSE", "CHANGELOG.md"]) {
     if (!files.some(({ path }) => path === required)) {
       throw new Error(`Missing ${required} in the package tarball`);
     }

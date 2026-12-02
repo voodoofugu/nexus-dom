@@ -277,6 +277,13 @@ the main, JSX runtime and server entries. Declarations are emitted
 for ESM and CommonJS, and `npm run smoke:dist` loads every built runtime
 entry in both module formats.
 
+`npm run package-prepare` runs the checks and stages the built package in
+`publish/` with a manifest for npm consumers. `npm run release:check`
+also installs the staged tarball in clean ESM and CommonJS consumers
+and previews its contents. `npm run release:publish` runs those checks
+before publishing `publish/` to npm. Pass `-- --dry-run` to preview the
+publish step. A direct `npm publish` from the repository root is blocked.
+
 `npm run smoke:dogfood` builds the playground and checks filtering, editing,
 keyed moves, focus and persisted preferences in Chromium. Set `CHROME_PATH`
 to use a specific browser executable.

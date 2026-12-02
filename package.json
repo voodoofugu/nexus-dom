@@ -88,7 +88,11 @@
     "benchmark:density": "node benchmarks/density/run.mjs",
     "benchmark:selector-selection": "node benchmarks/density/run.mjs --selector-selection",
     "benchmark:bundle": "node benchmarks/bundle/run.mjs",
-    "check": "npm run test && npm run build && npm run smoke:dist && npm run example:build"
+    "check": "npm run test && npm run build && npm run smoke:dist && npm run example:build",
+    "package-prepare": "npm run check && node scripts/prepare-publish.mjs",
+    "release:check": "npm run package-prepare && npm run smoke:package -- --staged && npm pack ./publish --dry-run",
+    "release:publish": "npm run release:check && npm publish ./publish --access public",
+    "prepublishOnly": "node scripts/block-root-publish.mjs"
   },
   "dependencies": {
     "nexus-state": "^4.0.2"
