@@ -1,22 +1,34 @@
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const dist = path.join(process.cwd(), "dist");
+const esm = path.join(dist, "esm");
+const cjs = path.join(dist, "cjs");
 
-await mkdir(path.join(dist, "esm"), { recursive: true });
-await mkdir(path.join(dist, "cjs"), { recursive: true });
+async function copyDeclarations(source, destination) {
+  for (const entry of await readdir(source, { withFileTypes: true })) {
+    const sourcePath = path.join(source, entry.name);
+    const destinationPath = path.join(destination, entry.name);
+
+    if (entry.isDirectory()) {
+      await copyDeclarations(sourcePath, destinationPath);
+    } else if (entry.isFile() && entry.name.endsWith(".d.ts")) {
+      await mkdir(destination, { recursive: true });
+      await cp(sourcePath, destinationPath);
+    }
+  }
+}
+
+await mkdir(esm, { recursive: true });
+await mkdir(cjs, { recursive: true });
+
+await copyDeclarations(esm, cjs);
 
 await writeFile(
-  path.join(dist, "esm", "package.json"),
+  path.join(esm, "package.json"),
   `${JSON.stringify({ type: "module" }, null, 2)}\n`
 );
 await writeFile(
-  path.join(dist, "cjs", "package.json"),
-  `${JSON.stringify({ type: "commonjs" }, null, 2)}\n`
-);
-
-await cp(path.join(dist, "types"), path.join(dist, "types-cjs"), { recursive: true });
-await writeFile(
-  path.join(dist, "types-cjs", "package.json"),
+  path.join(cjs, "package.json"),
   `${JSON.stringify({ type: "commonjs" }, null, 2)}\n`
 );

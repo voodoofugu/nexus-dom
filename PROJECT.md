@@ -222,8 +222,9 @@ API. Scoped `state` reads subscribe by namespace. The component's
 `createActs()` and share the same context as inline actions.
 
 The package smoke installs the tarball in an empty directory, then compiles
-and runs ESM and CommonJS consumers. Separate declaration trees let
-TypeScript resolve each module format independently.
+and runs ESM and CommonJS consumers. Declarations sit beside the matching
+runtime files in `dist/esm` and `dist/cjs`, so TypeScript resolves each module
+format independently.
 
 The issue-triage browser smoke covers separate issue, filter and preference
 stores. Keep issue data and selection in one store because a single action
@@ -278,7 +279,8 @@ for ESM and CommonJS, and `npm run smoke:dist` loads every built runtime
 entry in both module formats.
 
 `npm run package-prepare` runs the checks and stages the built package in
-`publish/` with a manifest for npm consumers. `npm run release:check`
+`publish/` with a manifest for npm consumers. The changelog stays in the
+repository and is not included in the published package. `npm run release:check`
 also installs the staged tarball in clean ESM and CommonJS consumers
 and previews its contents. `npm run release:publish` runs those checks
 before publishing `publish/` to npm. Pass `-- --dry-run` to preview the

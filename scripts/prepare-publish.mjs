@@ -18,7 +18,7 @@ const publishManifest = Object.fromEntries(
 
 await rm(publish, { recursive: true, force: true });
 await mkdir(publish);
-for (const entry of ["dist", "README.md", "LICENSE", "CHANGELOG.md"]) {
+for (const entry of ["dist", "README.md", "LICENSE"]) {
   await cp(new URL(entry, root), new URL(entry, publish), { recursive: true });
 }
 await writeFile(new URL("package.json", publish), `${JSON.stringify(publishManifest, null, 2)}\n`);

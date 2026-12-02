@@ -76,13 +76,29 @@ try {
     { cwd: packageSource, encoding: "utf8" }
   );
   const [{ filename, files }] = JSON.parse(packed);
-  if (files.some(({ path }) => /^dist\/(?:esm|cjs|types|types-cjs)\/core\./.test(path))) {
+  if (files.some(({ path }) => /^dist\/(?:esm|cjs)\/core\./.test(path))) {
     throw new Error("Unexpected core entry in the package tarball");
   }
-  for (const required of ["README.md", "LICENSE", "CHANGELOG.md"]) {
+  if (files.some(({ path }) => /^dist\/types(?:-cjs)?\//.test(path))) {
+    throw new Error("Declarations must be packaged alongside their runtime modules");
+  }
+  for (const format of ["esm", "cjs"]) {
+    for (const entry of ["index", "jsx-runtime", "jsx-dev-runtime", "server"]) {
+      for (const extension of ["js", "d.ts"]) {
+        const path = `dist/${format}/${entry}.${extension}`;
+        if (!files.some((file) => file.path === path)) {
+          throw new Error(`Missing ${path} in the package tarball`);
+        }
+      }
+    }
+  }
+  for (const required of ["README.md", "LICENSE"]) {
     if (!files.some(({ path }) => path === required)) {
       throw new Error(`Missing ${required} in the package tarball`);
     }
+  }
+  if (files.some(({ path }) => path === "CHANGELOG.md")) {
+    throw new Error("Unexpected CHANGELOG.md in the package tarball");
   }
   execFileSync("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", join(directory, filename)], {
     cwd: directory,
